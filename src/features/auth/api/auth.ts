@@ -45,7 +45,7 @@ export type CreateAuthOptions = {
 // Where a session is created for a person: password sign-in, the device sign-in (full-screen handoff
 // from HighLevel, or pairing) and /embed-login inside HighLevel's frame, so someone who only ever uses
 // the CRM inside HighLevel also gets the hint.
-const HINT_PATHS = new Set(["/sign-in/email", "/device-sign-in", "/embed-login"]);
+const HINT_PATHS = new Set(["/sign-in/email", "/device-sign-in", "/device-sign-in-code", "/embed-login"]);
 // /embed-login answers inside HighLevel's cross-site frame, where a SameSite=Lax cookie is dropped by
 // the browser: that one is SameSite=None; Secure (it still grants nothing).
 const FRAMED_HINT_PATHS = new Set(["/embed-login"]);
