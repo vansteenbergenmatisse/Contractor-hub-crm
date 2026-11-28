@@ -134,6 +134,7 @@ body{margin:0;background:var(--section-background-color)}
 .fd-app b{font-weight:var(--weight-bold)}
 .fd-app svg{display:block;flex:none}
 .fd-app button:focus-visible,.fd-app textarea:focus-visible{outline:3px solid var(--main-color);outline-offset:2px}
+.fd-app summary:focus-visible{outline:3px solid var(--main-color);outline-offset:2px;border-radius:6px}
 
 /* ---- the side menu: two levels at most, short group labels, a familiar icon per page (Apple sidebars; Jakob's law).
         The open page is the only filled item (Von Restorff). Settings, Send feedback and the owner rest at the bottom. ---- */

@@ -32,7 +32,7 @@ Different sub-accounts use different spellings for the same thing (the live one 
 ## Installing the app
 The side menu has "Install the app" (app-shell `InstallSheet`). It shows the steps for the device it detects first and the others under "Other devices". Where Chrome or Edge offers its own install dialog (`beforeinstallprompt`), the sheet has an Install button. The item is hidden when the CRM already runs as the installed app, and inside HighLevel's frame, where installing does not work (that page already offers "Open full screen"). Steps (checked 2026-11-28):
 
-- **iPhone or iPad (Safari):** Share → Add to Home Screen → leave "Open as Web App" on (iOS 26) → Add. On iOS 18 there is no "Open as Web App" switch: Share → Add to Home Screen → Add.
+- **iPhone or iPad (Safari):** Share (in the address bar, or behind ⋯ with the iOS 26 compact tab bar) → Add to Home Screen (scroll down if needed) → leave "Open as Web App" on (iOS 26) → Add. On iOS 18 there is no "Open as Web App" switch: Share → Add to Home Screen → Add.
 - **Android (Chrome):** ⋮ → "Install app" or "Add to Home screen" (the label depends on the Chrome version) → Install.
 - **Chrome on a computer:** the install icon in the address bar, or ⋮ → Cast, save, and share → Install page as app.
 - **Edge on a computer:** "App available" in the address bar → Install.

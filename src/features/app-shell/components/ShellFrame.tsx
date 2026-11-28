@@ -210,6 +210,8 @@ export function ShellFrame({ business: serverBusiness, searchRows, initialInboxC
     setDrawer(false);
     drawerBack.forget();
     setFeedback(false);
+    setInstallOpen(false);
+    installBack.forget();
     deviceBack.remember(document.activeElement);
     setDevice(true);
   };
@@ -223,6 +225,8 @@ export function ShellFrame({ business: serverBusiness, searchRows, initialInboxC
     setDrawer(false);
     drawerBack.forget();
     setFeedback(false);
+    setDevice(false);
+    deviceBack.forget();
     installBack.remember(document.activeElement);
     setInstallOpen(true);
   };
@@ -230,6 +234,16 @@ export function ShellFrame({ business: serverBusiness, searchRows, initialInboxC
     setInstallOpen(false);
     installBack.restore();
   };
+  const runInstall = installer.install
+    ? async () => {
+        const outcome = await installer.install?.();
+        if (outcome === "accepted") {
+          setSaid("Installed. Open it from your home screen, dock or taskbar.");
+          closeInstall();
+        }
+        return outcome;
+      }
+    : null;
   const closeHelp = useCallback(() => setHelp(false), []);
   // The open drawer is a sheet: Escape closes it, Tab stays inside, focus goes back to More / Menu.
   // A page sheet open on top of the drawer takes Escape first (design `uxEsc`: the visible one closes).
@@ -428,7 +442,7 @@ export function ShellFrame({ business: serverBusiness, searchRows, initialInboxC
         </div>
         <FeedbackSheet open={feedback} first={business.first} onClose={closeFeedback} />
         <DeviceLinkSheet open={device} onClose={closeDevice} />
-        <InstallSheet open={installOpen && installer.available} device={installer.device} onClose={closeInstall} onInstall={installer.install} />
+        <InstallSheet open={installOpen && installer.available} device={installer.device} onClose={closeInstall} onInstall={runInstall} />
         <ReasonDialog request={reason} onClose={() => setReason(null)} />
         {send ? <SendTimerDialog key={send.id} request={send.request} onClose={() => setSend(null)} /> : null}
         <p className="fx-live" aria-live="polite">{said}</p>

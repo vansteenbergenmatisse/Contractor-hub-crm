@@ -9,7 +9,7 @@ export type InstallGuide = { title: string; steps: readonly string[]; note?: str
 export const INSTALL_GUIDES: Record<InstallDevice, InstallGuide> = {
   ios: {
     title: "iPhone or iPad",
-    steps: ["Open this page in Safari.", "Tap Share.", "Tap Add to Home Screen.", "If you see Open as Web App, leave it on. Tap Add."],
+    steps: ["Open this page in Safari.", "Tap Share (in the address bar, or behind ⋯).", "Scroll down if needed and tap Add to Home Screen.", "If you see Open as Web App, leave it on. Tap Add."],
     note: "The app on your home screen asks you to sign in once. Choose Sign in with a code and get the code from Open on my phone or laptop in the menu, on a device where you are signed in. Or sign in with your email and password.",
   },
   android: {
@@ -20,7 +20,7 @@ export const INSTALL_GUIDES: Record<InstallDevice, InstallGuide> = {
   "mac-safari": {
     title: "Safari on a Mac",
     steps: ["In the menu bar, click File, then Add to Dock.", "Click Add."],
-    note: "The app keeps your sign-in from Safari.",
+    note: "The app keeps your sign-in from Safari. Needs macOS Sonoma or later. On older Macs, use Chrome or Edge.",
   },
   "desktop-chromium": {
     title: "Chrome or Edge on a computer",
@@ -50,8 +50,9 @@ export function detectInstallDevice(ua: string, maxTouchPoints = 0): InstallDevi
   const mac = /Macintosh/.test(ua);
   if (mac && maxTouchPoints > 1) return "ios";
   if (/Android/.test(ua)) return /Firefox/.test(ua) ? "other" : "android";
-  if (/Firefox|FxiOS/.test(ua)) return "other";
-  if (/Edg\/|Chrome\/|Chromium\//.test(ua) && !/OPR\//.test(ua)) return "desktop-chromium";
+  // Opera's install steps differ and are not checked; without this, Opera on a Mac reads as Safari.
+  if (/Firefox|FxiOS|OPR\//.test(ua)) return "other";
+  if (/Edg\/|Chrome\/|Chromium\//.test(ua)) return "desktop-chromium";
   if (mac && /Safari\//.test(ua)) return "mac-safari";
   return "other";
 }

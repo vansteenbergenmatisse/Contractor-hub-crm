@@ -19,8 +19,11 @@ export type InstallState = {
   available: boolean;
   device: InstallDevice;
   // Runs the browser's own install dialog; null when the browser offered none.
-  install: (() => Promise<void>) | null;
+  install: (() => Promise<InstallOutcome>) | null;
 };
+
+// "failed": the browser refused to show its dialog (it throws if the prompt was already used).
+export type InstallOutcome = "accepted" | "dismissed" | "failed";
 
 export function useInstallPrompt(): InstallState {
   // The server and hydration assume no install item; the browser decides after hydration.
@@ -46,13 +49,19 @@ export function useInstallPrompt(): InstallState {
     };
   }, []);
 
-  const run = useCallback(async () => {
-    if (!event) return;
+  const run = useCallback(async (): Promise<InstallOutcome> => {
+    if (!event) return "failed";
     // A prompt can be shown once; the browser fires a new event if it can ask again.
     setEvent(null);
-    await event.prompt();
-    const choice = await event.userChoice?.catch(() => null);
-    if (choice?.outcome === "accepted") setInstalled(true);
+    try {
+      await event.prompt();
+      const choice = await event.userChoice;
+      if (choice?.outcome !== "accepted") return "dismissed";
+    } catch {
+      return "failed";
+    }
+    setInstalled(true);
+    return "accepted";
   }, [event]);
 
   return { available: tab && !installed, device, install: event ? run : null };
