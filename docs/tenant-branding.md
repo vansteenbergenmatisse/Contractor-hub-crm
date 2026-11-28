@@ -22,11 +22,25 @@ Different sub-accounts use different spellings for the same thing (the live one 
 
 ## Installable app (Add to Home Screen)
 - Signed-in pages link `GET /api/manifest` (the tenant's name, theme and background colors, standalone display), `GET /api/pwa-icon` (a PNG made from the logo, or the favicon, centered on the main color, or the initials when there is no image; sizes 180, 192, 512 and a maskable variant), an Apple touch icon and the theme color. Signed out gets a neutral manifest.
-- The server fetches the logo itself with limits (https, host allowlist: `assets.cdn.filesafe.space` plus `LOGO_HOST_ALLOWLIST`, no redirects, 4 second timeout, 512 KB cap, image content types only) and passes it to the renderer as a data URI; anything else gives the initials. The icon response is private and not cached.
+- The server fetches the logo itself with limits (https, host allowlist: `assets.cdn.filesafe.space` plus `LOGO_HOST_ALLOWLIST`, no redirects, 4 second timeout, 512 KB cap, image content types only) and passes it to the renderer as a data URI; anything else gives the initials. If the renderer cannot draw the image (for example a format it does not support) or the fetch throws, the icon is the initials too: the route draws the picture in full before answering, so a failure never sends a broken PNG. The icon response is private and not cached.
+- The manifest sets no orientation, so the installed app turns with the device (the CRM has landscape layouts).
 - The icon is a PNG because iPhone and Android installs need one and the custom values hold SVG or other images.
 - Opening the installed app starts at `/`, which signs the person in with their year-long session (or shows `/sign-in`).
 - NOT VERIFIED: that the logo image renders in the icon route for every logo type (an SVG on HighLevel's file host is the JCR case; the route falls back to initials when the logo fails the checks below); the install prompt on Android Chrome; Add to Home Screen on iOS Safari; that the app opens in standalone mode. Test on a real phone with a connected sub-account.
 - No service worker yet, so there is no offline mode and no install banner built by us.
+
+## Installing the app
+The side menu has "Install the app" (app-shell `InstallSheet`). It shows the steps for the device it detects first and the others under "Other devices". Where Chrome or Edge offers its own install dialog (`beforeinstallprompt`), the sheet has an Install button. The item is hidden when the CRM already runs as the installed app, and inside HighLevel's frame, where installing does not work (that page already offers "Open full screen"). Steps (checked 2026-11-28):
+
+- **iPhone or iPad (Safari):** Share (in the address bar, or behind ⋯ with the iOS 26 compact tab bar) → Add to Home Screen (scroll down if needed) → leave "Open as Web App" on (iOS 26) → Add. On iOS 18 there is no "Open as Web App" switch: Share → Add to Home Screen → Add.
+- **Android (Chrome):** ⋮ → "Install app" or "Add to Home screen" (the label depends on the Chrome version) → Install.
+- **Chrome on a computer:** the install icon in the address bar, or ⋮ → Cast, save, and share → Install page as app.
+- **Edge on a computer:** "App available" in the address bar → Install.
+- **Safari on a Mac (Sonoma or later):** File → Add to Dock → Add.
+
+Sign-in: on iPhone and iPad the installed app has its own cookies, so it asks to sign in once. The person uses "Sign in with a code" on `/sign-in`, with the code from "Open on my phone or laptop" in the menu on a device that is signed in, or signs in with email and password. Android, Chrome and Edge share the browser's sign-in. Safari on a Mac copies the cookies once when the app is added.
+
+NOT VERIFIED on real devices: the steps above as rendered in the sheet, the Install button (Chrome can fire `beforeinstallprompt` before the page is interactive; then only the steps show), and the device detection for less common browsers.
 
 ## Personal sign-in link (`/sign-in?client=<slug>`)
 

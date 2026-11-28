@@ -14,7 +14,6 @@ export type WebManifest = {
   start_url: string;
   scope: string;
   display: "standalone";
-  orientation: "portrait";
   background_color: string;
   theme_color: string;
   icons: Array<{ src: string; sizes: string; type: "image/png"; purpose: "any" | "maskable" }>;
@@ -30,7 +29,7 @@ export function buildManifest(brand: Brand): WebManifest {
     start_url: "/",
     scope: "/",
     display: "standalone",
-    orientation: "portrait",
+    // No orientation lock: the app has landscape layouts (tablets, phones turned sideways).
     background_color: brand.cssVars["--background-color"] ?? "#ffffff",
     theme_color: brand.cssVars["--main-color"] ?? "#2e7d32",
     icons: [

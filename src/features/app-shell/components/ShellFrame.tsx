@@ -17,9 +17,11 @@ import { UndoContext, createUndoRegistry } from "../hooks/use-undo-shortcut";
 import { useSheetSwipe } from "../hooks/use-sheet-swipe";
 import { useEdgeSwipe } from "../hooks/use-edge-swipe";
 import { usePullToRefresh } from "../hooks/use-pull-to-refresh";
+import { useInstallPrompt } from "../hooks/use-install-prompt";
 import type { Business, PageKey, ReasonRequest, SearchRow, SendTimerRequest } from "../types";
 import { FeedbackSheet } from "./FeedbackSheet";
 import { DeviceLinkSheet } from "./DeviceLinkSheet";
+import { InstallSheet } from "./InstallSheet";
 import { useGestures } from "./GestureLayer";
 import { Icon } from "./Icon";
 import { PageStateProvider } from "./PageState";
@@ -96,6 +98,9 @@ export function ShellFrame({ business: serverBusiness, searchRows, initialInboxC
   const [feedbackBack] = useState(createFocusReturn);
   const [device, setDevice] = useState(false);
   const [deviceBack] = useState(createFocusReturn);
+  const [installOpen, setInstallOpen] = useState(false);
+  const [installBack] = useState(createFocusReturn);
+  const installer = useInstallPrompt();
   const drawerClose = useRef<HTMLButtonElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -205,6 +210,8 @@ export function ShellFrame({ business: serverBusiness, searchRows, initialInboxC
     setDrawer(false);
     drawerBack.forget();
     setFeedback(false);
+    setInstallOpen(false);
+    installBack.forget();
     deviceBack.remember(document.activeElement);
     setDevice(true);
   };
@@ -212,6 +219,31 @@ export function ShellFrame({ business: serverBusiness, searchRows, initialInboxC
     setDevice(false);
     deviceBack.restore();
   };
+  // "Install the app" (InstallSheet). Shown only in a normal full-screen tab: inside HighLevel's frame
+  // installing cannot work (that page already offers Open full screen), and an installed app needs none.
+  const openInstall = () => {
+    setDrawer(false);
+    drawerBack.forget();
+    setFeedback(false);
+    setDevice(false);
+    deviceBack.forget();
+    installBack.remember(document.activeElement);
+    setInstallOpen(true);
+  };
+  const closeInstall = () => {
+    setInstallOpen(false);
+    installBack.restore();
+  };
+  const runInstall = installer.install
+    ? async () => {
+        const outcome = await installer.install?.();
+        if (outcome === "accepted") {
+          setSaid("Installed. Open it from your home screen, dock or taskbar.");
+          closeInstall();
+        }
+        return outcome;
+      }
+    : null;
   const closeHelp = useCallback(() => setHelp(false), []);
   // The open drawer is a sheet: Escape closes it, Tab stays inside, focus goes back to More / Menu.
   // A page sheet open on top of the drawer takes Escape first (design `uxEsc`: the visible one closes).
@@ -363,6 +395,7 @@ export function ShellFrame({ business: serverBusiness, searchRows, initialInboxC
             <button type="button" className={navClass("settings")} aria-current={page === "settings" ? "page" : undefined} onClick={() => go("settings")}><Icon name="settings" /><span className="fd-nl">Settings</span></button>
             <button type="button" className="fd-nav" onClick={api.openFeedback}><Icon name="feedback" /><span className="fd-nl">Send feedback</span></button>
             <button type="button" className="fd-nav" onClick={openDevice}><Icon name="device" /><span className="fd-nl">Open on my phone or laptop</span></button>
+            {installer.available ? <button type="button" className="fd-nav" onClick={openInstall}><Icon name="install" /><span className="fd-nl">Install the app</span></button> : null}
           </div>
           <div className="fd-me">
             <span className="fd-av" aria-hidden="true"><span>{business.ownerInit}</span></span>
@@ -409,6 +442,7 @@ export function ShellFrame({ business: serverBusiness, searchRows, initialInboxC
         </div>
         <FeedbackSheet open={feedback} first={business.first} onClose={closeFeedback} />
         <DeviceLinkSheet open={device} onClose={closeDevice} />
+        <InstallSheet open={installOpen && installer.available} device={installer.device} onClose={closeInstall} onInstall={runInstall} />
         <ReasonDialog request={reason} onClose={() => setReason(null)} />
         {send ? <SendTimerDialog key={send.id} request={send.request} onClose={() => setSend(null)} /> : null}
         <p className="fx-live" aria-live="polite">{said}</p>
