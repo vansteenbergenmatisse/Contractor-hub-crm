@@ -3,14 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useDialog } from "../hooks/use-dialog";
 import { sheetOnTop } from "../api/gestures";
+import "./device-link-sheet.css";
 
 // "Open on my phone or laptop": asks the server for a single-use, 5-minute sign-in link for this
 // person (POST /api/auth/device-pairing) and shows it to copy. Same sheet look and focus rules as Send
 // feedback. There is no QR code library in the project, so the link is shown on its own and the sheet
-// says how to use it (no fake QR).
+// says how to use it (no fake QR). The answer also carries a short code (XXXX-XXXX) for a device that
+// cannot open a link, such as the CRM added to an iPhone Home Screen; it is shown large under the link.
 type State =
   | { kind: "loading" }
-  | { kind: "ready"; link: string; expiresAt: string }
+  | { kind: "ready"; link: string; code?: string; expiresAt: string }
   | { kind: "error"; message: string };
 
 export async function requestPairingLink(fetchImpl: typeof fetch = fetch): Promise<State> {
@@ -22,8 +24,10 @@ export async function requestPairingLink(fetchImpl: typeof fetch = fetch): Promi
       credentials: "same-origin",
     });
     if (response.ok) {
-      const body = (await response.json()) as { link?: unknown; expiresAt?: unknown };
-      if (typeof body.link === "string" && typeof body.expiresAt === "string") return { kind: "ready", link: body.link, expiresAt: body.expiresAt };
+      const body = (await response.json()) as { link?: unknown; code?: unknown; expiresAt?: unknown };
+      if (typeof body.link === "string" && typeof body.expiresAt === "string") {
+        return { kind: "ready", link: body.link, ...(typeof body.code === "string" ? { code: body.code } : {}), expiresAt: body.expiresAt };
+      }
       return { kind: "error", message: "Could not make a link. Try again." };
     }
     if (response.status === 429) return { kind: "error", message: "Too many links. Wait a minute and try again." };
@@ -82,6 +86,12 @@ export function DeviceLinkSheet({ open, onClose }: { open: boolean; onClose: () 
           <>
             <input className="fd-fbi" readOnly aria-label="Sign-in link" value={state.link} onFocus={(event) => event.currentTarget.select()} />
             <p className="fd-fbs" role="status">{copied ? "Copied. Paste it on the other device." : "A QR code is not available yet: copy the link, or send it to yourself."}</p>
+            {state.code ? (
+              <>
+                <p className="fd-dl-code">{state.code}</p>
+                <p className="fd-fbs">On an iPhone app or any device without the link: open the CRM, tap Sign in with a code, and type this code. It works once, for 5 minutes.</p>
+              </>
+            ) : null}
           </>
         ) : state.kind === "error" ? (
           <p className="fd-fbs" role="alert">{state.message}</p>

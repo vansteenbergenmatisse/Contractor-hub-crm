@@ -7,6 +7,8 @@ import { AuthCard } from "./AuthCard";
 import { Field } from "./Field";
 import { clientHref } from "./client-href";
 import { MaskedEmail } from "./MaskedEmail";
+import { SignInCode } from "./SignInCode";
+import { useInstalledApp } from "../hooks/use-installed-app";
 import type { SignInBrand } from "@/features/brand";
 import type { HighLevelSignIn } from "../api/highlevel-sign-in";
 
@@ -14,6 +16,8 @@ import type { HighLevelSignIn } from "../api/highlevel-sign-in";
 // the HighLevel one) and email and password stay as the second way in.
 // `hint` (a masked email from the sign-in hint cookie): this browser was signed in before, so the page
 // says which HighLevel login to use and where to reset that password.
+// "Sign in with a code" sits under the HighLevel button (or above the form without one). In an app added
+// to the Home Screen, HighLevel signs in Safari instead of the app, so the code comes first and open.
 export function SignInForm({
   brand,
   highLevel,
@@ -29,6 +33,7 @@ export function SignInForm({
   const [keep, setKeep] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const installed = useInstalledApp();
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -75,6 +80,12 @@ export function SignInForm({
 
   return (
     <AuthCard title="Sign in" subtitle={subtitle} brand={brand}>
+      {installed ? (
+        <div className="fd-lhl">
+          <p className="fd-lsub">In the installed app, sign in with a code from your CRM on another device, or with your email and password.</p>
+          <SignInCode startOpen />
+        </div>
+      ) : null}
       {highLevel ? (
         <div className="fd-lhl">
           <a className="fd-btn is-fill fd-lgo" href={highLevel.href} rel="noopener noreferrer" aria-describedby="fd-lhl-hint">Sign in with HighLevel</a>
@@ -86,9 +97,14 @@ export function SignInForm({
           {hint ? (
             <p className="fd-lsub">Forgot that password? Reset it on the HighLevel login screen.</p>
           ) : null}
+          {installed ? null : <SignInCode />}
           <p className="fd-lor">Or use your email and password</p>
         </div>
-      ) : null}
+      ) : installed ? null : (
+        <div className="fd-lhl">
+          <SignInCode />
+        </div>
+      )}
       <form className="fd-lf" onSubmit={submit} noValidate>
         <Field label="Email" name="email" type="email" autoComplete="username" value={email} onChange={setEmail} />
         <Field label="Password" name="password" type="password" autoComplete="current-password" value={password} onChange={setPassword} />

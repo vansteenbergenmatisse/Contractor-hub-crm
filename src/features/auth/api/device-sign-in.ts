@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import { APIError, createAuthEndpoint, getSessionFromCtx } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
-import type { BetterAuthPlugin } from "better-auth";
+import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { audit } from "./invite-routes";
 import { maskEmail } from "./email-sender";
 import { maskEmailHint } from "./sign-in-hint";
 import { cleanBusinessName } from "./set-password-email";
+import { formatSignInCode, hashSignInCode, newSignInCode, normalizeSignInCode } from "./sign-in-code";
 
 // Sign a phone or laptop in with the HighLevel login (user decision 2026-11-24, "one login").
 // Two kinds of single-use token, both bound to one CRM user and one tenant:
@@ -22,12 +23,19 @@ import { cleanBusinessName } from "./set-password-email";
 // token itself is never stored. Redeem uses Better Auth's atomic single-use consume: a second use and
 // an expired token both fail. The token is 32 random bytes and travels only in a URL fragment and a
 // POST body, never in a query string, a log line or the session cookie.
+//
+// A pairing also has a short code (XXXX-XXXX, api/sign-in-code.ts) for a device that cannot open the
+// link, such as an iPhone Home Screen app (own cookies, no address bar). Same person, tenant, 5 minutes
+// and single use; stored as an HMAC under `device-sign-in-code:`. Redeemed by POST
+// /api/auth/device-sign-in-code from /sign-in. Spending the link or the code also spends the other.
 export type DeviceTokenKind = "handoff" | "pairing";
 
 export const DEVICE_TOKEN_SECONDS: Record<DeviceTokenKind, number> = { handoff: 120, pairing: 300 };
 export const DEVICE_SIGN_IN_PATH = "/device-sign-in";
 
 const IDENTIFIER_PREFIX = "device-sign-in:";
+// The pairing's short code (api/sign-in-code.ts): `device-sign-in-code:<HMAC of the code>`.
+const CODE_IDENTIFIER_PREFIX = "device-sign-in-code:";
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/; // 32 bytes, base64url, no padding
 const RATE_WINDOW_SECONDS = 60;
 const RATE_MAX_REQUESTS = 10; // proposal, not a measured number
@@ -60,18 +68,58 @@ function grantFromRow(row: { value: string; expiresAt: Date } | null): Grant | n
   }
 }
 
+// The other half of a pairing: a link row names its code's hash (`code`) and a code row its link's hash
+// (`link`), so spending one also spends the other.
+function pairedHash(row: { value: string } | null, key: "code" | "link"): string | null {
+  if (!row) return null;
+  try {
+    const value = (JSON.parse(row.value) as Record<string, unknown>)[key];
+    return typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 // Stores a new token for this user and tenant and returns it (the caller hands it to the browser once).
-export async function issueDeviceToken(adapter: InternalAdapter, grant: Grant, now: Date = new Date()): Promise<{ token: string; expiresAt: Date }> {
+// `codeHash`: the pairing's sign-in code, spent together with the link.
+export async function issueDeviceToken(adapter: InternalAdapter, grant: Grant, now: Date = new Date(), codeHash?: string): Promise<{ token: string; expiresAt: Date }> {
   const token = newDeviceToken();
   const expiresAt = new Date(now.getTime() + DEVICE_TOKEN_SECONDS[grant.kind] * 1000);
-  await adapter.createVerificationValue({ identifier: IDENTIFIER_PREFIX + hashDeviceToken(token), value: JSON.stringify(grant), expiresAt });
+  const value = JSON.stringify(codeHash ? { ...grant, code: codeHash } : grant);
+  await adapter.createVerificationValue({ identifier: IDENTIFIER_PREFIX + hashDeviceToken(token), value, expiresAt });
   return { token, expiresAt };
 }
 
 // Single use: the row is gone after this call whatever the outcome. Expired, unknown and used tokens
-// all give null.
+// all give null. A pairing link also takes its sign-in code with it.
 export async function consumeDeviceToken(adapter: InternalAdapter, token: string): Promise<Grant | null> {
-  return grantFromRow(await adapter.consumeVerificationValue(IDENTIFIER_PREFIX + hashDeviceToken(token)).catch(() => null));
+  const row = await adapter.consumeVerificationValue(IDENTIFIER_PREFIX + hashDeviceToken(token)).catch(() => null);
+  const code = pairedHash(row, "code");
+  if (code) await adapter.consumeVerificationValue(CODE_IDENTIFIER_PREFIX + code).catch(() => null);
+  return grantFromRow(row);
+}
+
+// A pairing with both ways in: the link (token) and the short code, same person, tenant and expiry.
+export async function issuePairing(adapter: InternalAdapter, grant: Omit<Grant, "kind">, secret: string, now: Date = new Date()): Promise<{ token: string; code: string; expiresAt: Date }> {
+  const code = newSignInCode();
+  const codeHash = hashSignInCode(code, secret);
+  const issued = await issueDeviceToken(adapter, { ...grant, kind: "pairing" }, now, codeHash);
+  await adapter.createVerificationValue({
+    identifier: CODE_IDENTIFIER_PREFIX + codeHash,
+    value: JSON.stringify({ kind: "pairing", userId: grant.userId, tenantId: grant.tenantId, link: hashDeviceToken(issued.token) }),
+    expiresAt: issued.expiresAt,
+  });
+  return { token: issued.token, code: formatSignInCode(code), expiresAt: issued.expiresAt };
+}
+
+// Single use, like the token: the code row is gone after this call and its link is spent too. `code` is
+// already normalised (normalizeSignInCode).
+export async function consumeSignInCode(adapter: InternalAdapter, code: string, secret: string): Promise<Grant | null> {
+  const row = await adapter.consumeVerificationValue(CODE_IDENTIFIER_PREFIX + hashSignInCode(code, secret)).catch(() => null);
+  const link = pairedHash(row, "link");
+  if (link) await adapter.consumeVerificationValue(IDENTIFIER_PREFIX + link).catch(() => null);
+  const grant = grantFromRow(row);
+  return grant?.kind === "pairing" ? grant : null;
 }
 
 // Read only: the row stays, so only the redeem ever spends a token. A database error is thrown, not
@@ -110,7 +158,24 @@ export function deviceSignInPlugin(options: DeviceSignInOptions): BetterAuthPlug
       return true;
     }
   };
-  const isRateLimited = (path: string) => path === "/device-sign-in" || path === "/device-sign-in-preview" || path === "/device-pairing";
+  // Better Auth keys each rule on address and path, so every path below is its own 10-a-minute bucket.
+  const isRateLimited = (path: string) =>
+    path === "/device-sign-in" || path === "/device-sign-in-preview" || path === "/device-pairing" || path === "/device-sign-in-code";
+  // After a link or code was spent: the account must still be this tenant's person and the tenant open,
+  // then a normal first-party session starts on this device. Throws refuse(...) otherwise.
+  const startSession = async (ctx: GenericEndpointContext, grant: Grant, refuse: (reason: string, kind?: DeviceTokenKind) => APIError) => {
+    const user = (await ctx.context.internalAdapter.findUserById(grant.userId)) as (ClientUser & { email: string; name: string }) | null;
+    if (!user) throw refuse("no_user", grant.kind);
+    // A token never follows a moved account.
+    if (clientTenant(user) !== grant.tenantId) throw refuse("wrong_user", grant.kind);
+    if (await blocked(grant.tenantId)) throw refuse("tenant_blocked", grant.kind);
+    // The session create hook (api/auth.ts) also refuses a turned-off user or a blocked tenant.
+    const session = await ctx.context.internalAdapter.createSession(grant.userId, false).catch(() => null);
+    if (!session) throw refuse("no_session", grant.kind);
+    // A first-party session: SameSite=Lax (Better Auth's default), Secure on https, HttpOnly, the
+    // long lifetime. It also expires an old "do not remember" cookie left by the framed sign-in.
+    await setSessionCookie(ctx, { session, user: user as never }, false);
+  };
   return {
     id: "device-sign-in",
     rateLimit: [{ pathMatcher: isRateLimited, window: RATE_WINDOW_SECONDS, max: RATE_MAX_REQUESTS }],
@@ -128,18 +193,26 @@ export function deviceSignInPlugin(options: DeviceSignInOptions): BetterAuthPlug
         if (!isDeviceToken(token)) throw refuse("bad_request");
         const grant = await consumeDeviceToken(ctx.context.internalAdapter as unknown as InternalAdapter, token);
         if (!grant) throw refuse("invalid_or_used");
-        const user = (await ctx.context.internalAdapter.findUserById(grant.userId)) as (ClientUser & { email: string; name: string }) | null;
-        if (!user) throw refuse("no_user", grant.kind);
-        // The account must still be this tenant's person: a token never follows a moved account.
-        if (clientTenant(user) !== grant.tenantId) throw refuse("wrong_user", grant.kind);
-        if (await blocked(grant.tenantId)) throw refuse("tenant_blocked", grant.kind);
-        // The session create hook (api/auth.ts) also refuses a turned-off user or a blocked tenant.
-        const session = await ctx.context.internalAdapter.createSession(grant.userId, false).catch(() => null);
-        if (!session) throw refuse("no_session", grant.kind);
-        // A first-party session: SameSite=Lax (Better Auth's default), Secure on https, HttpOnly, the
-        // long lifetime. It also expires an old "do not remember" cookie left by the framed sign-in.
-        await setSessionCookie(ctx, { session, user: user as never }, false);
+        await startSession(ctx, grant, refuse);
         audit("device_sign_in", { outcome: "ok", kind: grant.kind, userId: grant.userId, tenantId: grant.tenantId });
+        return ctx.json({ ok: true });
+      }),
+      // Redeem a pairing's short code, typed on /sign-in (an installed iPhone app cannot open the link).
+      // Same checks and cookie as the link redeem, the same fixed 403 for a wrong, expired, used or
+      // malformed code, and its own rate-limit bucket. The audit line never has the code or an email.
+      deviceSignInCode: createAuthEndpoint("/device-sign-in-code", { method: "POST" }, async (ctx) => {
+        ctx.setHeader("cache-control", "no-store");
+        const refuse = (reason: string) => {
+          audit("device_sign_in_code", { outcome: "denied", reason });
+          return new APIError("FORBIDDEN", { message: "Forbidden" });
+        };
+        if (ctx.request?.headers.get("origin") !== options.appOrigin) throw refuse("origin");
+        const code = normalizeSignInCode((ctx.body as { code?: unknown } | null)?.code);
+        if (!code) throw refuse("bad_request");
+        const grant = await consumeSignInCode(ctx.context.internalAdapter as unknown as InternalAdapter, code, ctx.context.secret);
+        if (!grant) throw refuse("invalid_or_used");
+        await startSession(ctx, grant, refuse);
+        audit("device_sign_in_code", { outcome: "ok", userId: grant.userId, tenantId: grant.tenantId });
         return ctx.json({ ok: true });
       }),
       // Who and which business a token signs in, before the tap. Same checks as the redeem, nothing spent,
@@ -199,9 +272,9 @@ export function deviceSignInPlugin(options: DeviceSignInOptions): BetterAuthPlug
         const tenantId = clientTenant(user);
         if (!tenantId) throw refuse("not_a_client");
         if (await blocked(tenantId)) throw refuse("tenant_blocked");
-        const issued = await issueDeviceToken(ctx.context.internalAdapter as unknown as InternalAdapter, { kind: "pairing", userId: user.id, tenantId });
+        const issued = await issuePairing(ctx.context.internalAdapter as unknown as InternalAdapter, { userId: user.id, tenantId }, ctx.context.secret);
         audit("device_pairing", { outcome: "ok", userId: user.id, tenantId });
-        return ctx.json({ link: deviceSignInLink(options.appOrigin, issued.token), expiresAt: issued.expiresAt.toISOString() });
+        return ctx.json({ link: deviceSignInLink(options.appOrigin, issued.token), code: issued.code, expiresAt: issued.expiresAt.toISOString() });
       }),
     },
   };
