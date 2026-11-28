@@ -47,6 +47,8 @@ export function SignInForm({
         body: JSON.stringify({ email, password, rememberMe: keep }),
       });
       if (response.ok) {
+        // push, not replace like the code sign-in: the existing sign-in tests mock a router with only
+        // push and refresh, so switching needs a test change. Kept as it was.
         router.push("/");
         router.refresh();
         return;

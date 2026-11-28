@@ -53,17 +53,24 @@ describe("Sign in with a code on /sign-in", () => {
     expect(input.getAttribute("spellcheck")).toBe("false");
   });
 
-  it("sends the normalised code and goes to / on success", async () => {
-    const fetchMock = stubFetch(200);
+  it("checks the normalised code, then Continue redeems it and goes to /", async () => {
+    const preview = { kind: "pairing", person: "o•••@example.test", business: "Sample Roofing", sameAsCurrent: null };
+    const fetchMock = vi.fn(async (url: string) =>
+      url === "/api/auth/device-sign-in-code-preview" ? new Response(JSON.stringify(preview), { status: 200 }) : new Response("{}", { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
     render(<SignInForm highLevel={HIGHLEVEL} />);
     openCodeForm();
     fireEvent.change(codeInput(), { target: { value: "abcd efgh" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in with this code" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("/api/auth/device-sign-in-code");
-    expect(init).toMatchObject({ method: "POST", credentials: "same-origin" });
-    expect(JSON.parse(init.body as string)).toEqual({ code: "ABCDEFGH" });
+    const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
+    expect(calls.map(([url]) => url)).toEqual(["/api/auth/device-sign-in-code-preview", "/api/auth/device-sign-in-code"]);
+    for (const [, init] of calls) {
+      expect(init).toMatchObject({ method: "POST", credentials: "same-origin" });
+      expect(JSON.parse(init.body as string)).toEqual({ code: "ABCDEFGH" });
+    }
   });
 
   it("says how to get a new code when the code did not work", async () => {

@@ -28,12 +28,12 @@ export async function requestPairingLink(fetchImpl: typeof fetch = fetch): Promi
       if (typeof body.link === "string" && typeof body.expiresAt === "string") {
         return { kind: "ready", link: body.link, ...(typeof body.code === "string" ? { code: body.code } : {}), expiresAt: body.expiresAt };
       }
-      return { kind: "error", message: "Could not make a link. Try again." };
+      return { kind: "error", message: "Could not make a link or code. Try again." };
     }
-    if (response.status === 429) return { kind: "error", message: "Too many links. Wait a minute and try again." };
+    if (response.status === 429) return { kind: "error", message: "Too many links or codes. Wait a minute and try again." };
     if (response.status === 401) return { kind: "error", message: "You are signed out. Sign in again first." };
-    if (response.status === 403) return { kind: "error", message: "This account cannot make a sign-in link." };
-    return { kind: "error", message: "Could not make a link. Try again." };
+    if (response.status === 403) return { kind: "error", message: "This account cannot make a sign-in link or code." };
+    return { kind: "error", message: "Could not make a link or code. Try again." };
   } catch {
     return { kind: "error", message: "No connection. Check your internet and try again." };
   }
@@ -90,6 +90,7 @@ export function DeviceLinkSheet({ open, onClose }: { open: boolean; onClose: () 
               <>
                 <p className="fd-dl-code">{state.code}</p>
                 <p className="fd-fbs">On an iPhone app or any device without the link: open the CRM, tap Sign in with a code, and type this code. It works once, for 5 minutes.</p>
+                <p className="fd-fbs">Never share this code. Forge Forward will never ask for it.</p>
               </>
             ) : null}
           </>
