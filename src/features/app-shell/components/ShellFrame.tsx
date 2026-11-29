@@ -40,10 +40,13 @@ export type ShellFrameProps = {
   children: ReactNode;
   said: string;
   onSay: (text: string) => void;
+  // False for an agency session (auth, 2026-11-28): agency users always come in through HighLevel, so
+  // "Open on my phone or laptop" (link and code) is not offered. Default true.
+  canPairDevice?: boolean;
 };
 
 // The frame itself (AppShell wraps it in the gesture layer).
-export function ShellFrame({ business: serverBusiness, searchRows, initialInboxCount = 0, children, said, onSay: setSaid }: ShellFrameProps) {
+export function ShellFrame({ business: serverBusiness, searchRows, initialInboxCount = 0, children, said, onSay: setSaid, canPairDevice = true }: ShellFrameProps) {
   const router = useRouter();
   const gestures = useGestures();
   const page: PageKey = pageFromPath(usePathname() ?? "/");
@@ -394,7 +397,7 @@ export function ShellFrame({ business: serverBusiness, searchRows, initialInboxC
           <div className="fd-low">
             <button type="button" className={navClass("settings")} aria-current={page === "settings" ? "page" : undefined} onClick={() => go("settings")}><Icon name="settings" /><span className="fd-nl">Settings</span></button>
             <button type="button" className="fd-nav" onClick={api.openFeedback}><Icon name="feedback" /><span className="fd-nl">Send feedback</span></button>
-            <button type="button" className="fd-nav" onClick={openDevice}><Icon name="device" /><span className="fd-nl">Open on my phone or laptop</span></button>
+            {canPairDevice ? <button type="button" className="fd-nav" onClick={openDevice}><Icon name="device" /><span className="fd-nl">Open on my phone or laptop</span></button> : null}
             {installer.available ? <button type="button" className="fd-nav" onClick={openInstall}><Icon name="install" /><span className="fd-nl">Install the app</span></button> : null}
           </div>
           <div className="fd-me">
@@ -441,7 +444,7 @@ export function ShellFrame({ business: serverBusiness, searchRows, initialInboxC
           <button type="button" className="fx-tsrch" aria-label="Search" onClick={api.openSearch}><Icon name="search" size={22} strokeWidth={2} /><span className="fx-tsl">Search</span></button>
         </div>
         <FeedbackSheet open={feedback} first={business.first} onClose={closeFeedback} />
-        <DeviceLinkSheet open={device} onClose={closeDevice} />
+        {canPairDevice ? <DeviceLinkSheet open={device} onClose={closeDevice} /> : null}
         <InstallSheet open={installOpen && installer.available} device={installer.device} onClose={closeInstall} onInstall={runInstall} />
         <ReasonDialog request={reason} onClose={() => setReason(null)} />
         {send ? <SendTimerDialog key={send.id} request={send.request} onClose={() => setSend(null)} /> : null}

@@ -65,6 +65,7 @@ Read by a research agent from marketplace.gohighlevel.com/docs/ghl/users (search
 - **Query**: `companyId` (required), `locationId`, `query` (name, email or phone term), `skip` (default 0), `limit` (default 25), `type`, `role`, `ids`, `sort`, `enabled2waySync`. No exact-email query parameter: the code searches with `query` and then compares the email itself.
 - **Response 200**: `users[]` and `count`. Per user: `id`, `name`, `firstName`, `lastName`, `email`, `phone`, `permissions` (flags), `scopes`, `roles` (`type` "account" or "agency", `role` "admin" or "user", `locationIds[]`, `restrictSubAccount`), `deleted`. Error statuses: not stated on the page.
 - **Filter Users by Email** (`POST`, body `companyId`, `emails`): agency token only. Not used.
+- **Agency access check (2026-11-28):** the code also calls Search Users with the AGENCY token, `companyId` and `query` (the email), no `locationId`, and counts only a not-deleted user with exactly that email and `roles.type` "agency" (`src/features/highlevel/api/agency-members.ts`). Not yet seen on a real response: confirm on staging (read only).
 - `get-user-by-location` does not exist as a docs page (the research agent got an empty shell).
 
 # HighLevel user context for `/embed`: facts read from the official docs (2026-11-21, before ticket 7)

@@ -166,7 +166,7 @@ Messages on the CRM page when someone cannot get in (each has **Try again**):
 
 | Message starts with | Cause | Fix |
 |---|---|---|
-| "You are signed in with an agency login." | The HighLevel login is an agency user | Use a user of that sub-account |
+| "You are signed in with an agency login." | The HighLevel login is an agency user that HighLevel does not list in Forge Forward's agency (Forge Forward's own agency users get in to every client's CRM with full access) | Use a user of that sub-account |
 | "Your HighLevel user is not part of this business yet." | Not on the sub-account's user list | The owner adds them as a team member in HighLevel |
 | "This CRM is turned off for this business." | Login turned off on `/admin/clients` | Turn on login |
 | "This business is not connected to the CRM yet." | Client not connected or uninstalled | Run the Install steps |

@@ -9,14 +9,18 @@ import { memoryAdapter } from "better-auth/adapters/memory";
 //  (b) a person Forge Forward already provisioned as a business user (owner) whose payload says
 //      type "agency" still gets a session: they stay a business user until HighLevel removes them
 //      from the location (the sync then turns the account off).
-const { findEmbedCandidate, findEmbedTenant, listTenantUsers, parseEnv } = vi.hoisted(() => ({
+const { findEmbedCandidate, findEmbedTenant, listTenantUsers, parseEnv, checkAgencyMembership, findAgencyCandidate, createAgencyAccount } = vi.hoisted(() => ({
+  checkAgencyMembership: vi.fn(),
+  findAgencyCandidate: vi.fn(),
+  createAgencyAccount: vi.fn(),
   findEmbedCandidate: vi.fn(),
   findEmbedTenant: vi.fn(),
   listTenantUsers: vi.fn(),
   parseEnv: vi.fn(),
 }));
 vi.mock("@/features/embed", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/features/embed")>()), findEmbedCandidate, findEmbedTenant }));
-vi.mock("@/features/highlevel", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/features/highlevel")>()), listTenantUsers }));
+vi.mock("@/features/highlevel", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/features/highlevel")>()), listTenantUsers, checkAgencyMembership }));
+vi.mock("../../../src/features/auth/db/agency-access", () => ({ findAgencyCandidate, createAgencyAccount, bindAgencySession: vi.fn(), findAgencyBinding: vi.fn() }));
 vi.mock("@/shared/config", () => ({ parseEnv }));
 vi.mock("../../../src/features/auth/db/auth-database", async () => {
   const { memoryAdapter: memory } = await import("better-auth/adapters/memory");
@@ -59,12 +63,21 @@ function authWith(resolveUserId: (cipher: string) => Promise<never>) {
 }
 
 describe("HighLevel's user list decides, not the payload type", () => {
-  it("(a) listed with roleType agency: the real provisioning refuses -> agency_user, no session", async () => {
+  // Since 2026-11-28 (agency access): listed as agency-level, the person is checked against HighLevel's
+  // agency user list. Confirmed -> bound to this client; not confirmed -> agency_user, no session.
+  it("(a) listed with roleType agency: a confirmed agency member is bound to this client; an unconfirmed one gets agency_user, no session", async () => {
     listTenantUsers.mockResolvedValue([{ id: "g9", email: "staff@agency.test", name: "Staff", deleted: false, roleType: "agency", role: "admin" }]);
+    findAgencyCandidate.mockResolvedValue(null);
+    createAgencyAccount.mockResolvedValue({ userId: "agency-1" });
+    checkAgencyMembership.mockResolvedValue("member");
     // The payload even claims a plain account user: the list wins.
     const cipher = payload({ email: "staff@agency.test", activeLocation: "loc_1", companyId: "co_1", type: "account", role: "admin" });
-    const result = await resolveEmbedSession(cipher);
-    expect(result).toEqual({ reason: "skipped_agency", who: { type: "account", role: "admin" } });
+    expect(await resolveEmbedSession(cipher)).toEqual({ userId: "agency-1", tenantId: "t1", access: "agency" });
+
+    checkAgencyMembership.mockResolvedValue("not_member");
+    listTenantUsers.mockResolvedValue([{ id: "g8", email: "other@agency.test", name: "Other", deleted: false, roleType: "agency", role: "admin" }]);
+    const result = await resolveEmbedSession(payload({ email: "other@agency.test", activeLocation: "loc_1", companyId: "co_1", type: "account", role: "admin" }));
+    expect(result).toEqual({ reason: "agency_not_member", who: { type: "account", role: "admin" } });
 
     const { db, post } = authWith(async () => result as never);
     const response = await post();

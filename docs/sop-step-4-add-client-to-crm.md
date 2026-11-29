@@ -135,7 +135,7 @@ Without this, **Sign in with HighLevel** still works, but it opens HighLevel's h
 4. Use their real email. HighLevel sends its own invite email so they can set their HighLevel password.
 5. Wait a few minutes. Then on **Clients**, click **Users** on the client's row and check they are listed (it shows "Never signed in" until they log in).
 
-⚠️ <u>***Agency logins do not get in.***</u> Someone who opens the sub-account from the agency view sees "You are signed in with an agency login…". That is on purpose: each client's CRM is only for that business's own team. To look at a client yourself, use **View client** on **Clients**.
+⚠️ <u>***Agency logins get in to every client's CRM from the CRM menu, with full access.***</u> A Forge Forward agency user who opens **CRM** inside a client's sub-account is signed in to that client's CRM as its owner (read and write). Opening it in another sub-account switches to that client. It does not open the admin area. To look at a client without changing anything, use **View client** on **Clients**.
 
 ⚠️ <u>***One email = one CRM account across ALL clients.***</u> If the owner's email is already used at another client, they cannot get in. Use another email for them, or ask Forge Forward dev.
 
@@ -166,7 +166,7 @@ If they see "This link has expired or was already used", they just start again f
 
 **If they get signed out** (after a year without use, or after **Sign out**): the sign-in page says "Sign in again with HighLevel. Use j•••@gmail.com." (the email they used last time, partly hidden) and the button goes straight to their CRM. Forgot the password? They reset it on the HighLevel login screen. Inside HighLevel, a lost sign-in shows "Your sign-in ended." with **Sign in again**.
 
-**Messages when someone cannot get in** (each has **Try again**): "agency login" → use a user of that sub-account; "not part of this business yet" → add them under My Staff; "turned off for this business" → **Turn on login** on **Clients**; "not connected to the CRM yet" → redo A2; "Your access to this CRM is turned off" → turn the user back on under **Users**; "your email is already linked to another CRM" → ask Forge Forward dev.
+**Messages when someone cannot get in** (each has **Try again**): "agency login" → that login is not one of Forge Forward's agency users: use a user of that sub-account; "not part of this business yet" → add them under My Staff; "turned off for this business" → **Turn on login** on **Clients**; "not connected to the CRM yet" → redo A2; "Your access to this CRM is turned off" → turn the user back on under **Users**; "your email is already linked to another CRM" → ask Forge Forward dev.
 
 <u>***Another device without logging in again:***</u> in the CRM side menu, tap **Open on my phone or laptop** → **Copy link** → open that link on the other device within 5 minutes → tap **Continue**. The link works once. (No QR code yet.)
 

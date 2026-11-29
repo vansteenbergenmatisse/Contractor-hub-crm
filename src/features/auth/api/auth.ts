@@ -94,7 +94,7 @@ export function createAuth(options: CreateAuthOptions) {
       ...(options.embedLogin
         ? [embedLoginPlugin({ handoff: options.deviceSignIn === true, ...options.embedLogin, appOrigin: new URL(options.baseURL).origin })]
         : []),
-      ...(options.deviceSignIn ? [deviceSignInPlugin({ appOrigin: new URL(options.baseURL).origin, isTenantBlocked: options.isTenantBlocked, describeTenant: options.tenantName })] : []),
+      ...(options.deviceSignIn ? [deviceSignInPlugin({ appOrigin: new URL(options.baseURL).origin, isTenantBlocked: options.isTenantBlocked, describeTenant: options.tenantName, bindAgencySession: options.embedLogin?.bindAgencySession })] : []),
     ],
     emailAndPassword: {
       enabled: true,
@@ -108,6 +108,8 @@ export function createAuth(options: CreateAuthOptions) {
       // in production is the delivery guard (createEmailSenderFromEnv).
       sendResetPassword: async ({ user, url }) => {
         const tenantId = (user as { tenantId?: string | null }).tenantId;
+        // An agency account (tenantless, not admin) only ever signs in through HighLevel: no mail.
+        if (!tenantId && (user as { role?: string }).role !== "admin") return;
         let tenantName: string | null = null;
         if (tenantId && options.tenantName) {
           try {

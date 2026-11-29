@@ -48,7 +48,10 @@ export const isDeviceToken = (value: unknown): value is string => typeof value =
 // to a server, so it is not in access logs or a Referer header.
 export const deviceSignInLink = (appOrigin: string, token: string) => `${appOrigin.replace(/\/+$/, "")}${DEVICE_SIGN_IN_PATH}#t=${token}`;
 
-type Grant = { kind: DeviceTokenKind; userId: string; tenantId: string };
+// `agency`: a handoff made by an agency sign-in (api/agency-access.ts). The redeem binds the new session
+// to `tenantId` again (AgencySession) and keeps it short. Only ever a handoff: an agency account can
+// never ask for a pairing (clientTenant is null for it), so it always comes in through HighLevel.
+type Grant = { kind: DeviceTokenKind; userId: string; tenantId: string; agency?: true };
 
 type InternalAdapter = {
   createVerificationValue(data: { identifier: string; value: string; expiresAt: Date }): Promise<unknown>;
@@ -62,6 +65,7 @@ function grantFromRow(row: { value: string; expiresAt: Date } | null): Grant | n
   try {
     const grant = JSON.parse(row.value) as Partial<Grant>;
     if ((grant.kind !== "handoff" && grant.kind !== "pairing") || typeof grant.userId !== "string" || typeof grant.tenantId !== "string") return null;
+    if (grant.agency === true) return grant.kind === "handoff" ? { kind: "handoff", userId: grant.userId, tenantId: grant.tenantId, agency: true } : null;
     return { kind: grant.kind, userId: grant.userId, tenantId: grant.tenantId };
   } catch {
     return null;
@@ -199,8 +203,19 @@ export function clientTenant(user: ClientUser | null): string | null {
   return typeof user.tenantId === "string" && user.tenantId.length > 0 ? user.tenantId : null;
 }
 
+// The account an agency handoff may sign in: tenantless and not turned off (an agency account or an
+// admin). bindAgencySession re-checks the full rule under the user lock.
+function agencyGrantFits(user: ClientUser | null, grant: Grant): boolean {
+  return !!user && grant.agency === true && grant.kind === "handoff" && !user.disabledAt && (user.tenantId === null || user.tenantId === undefined);
+}
+
+const grantFits = (user: ClientUser | null, grant: Grant) => (grant.agency ? agencyGrantFits(user, grant) : clientTenant(user) === grant.tenantId);
+
 export type DeviceSignInOptions = {
   appOrigin: string;
+  // Binds a new agency session to its client (db/agency-access.ts), or deletes it and answers false.
+  // Left out, an agency handoff is refused.
+  bindAgencySession?: (input: { userId: string; tenantId: string; sessionToken: string }) => Promise<boolean>;
   // True when the tenant was uninstalled or its login is off. A throw counts as blocked.
   isTenantBlocked?: (tenantId: string) => Promise<boolean>;
   // The business name the preview shows (null or a throw: no name is shown).
@@ -225,8 +240,23 @@ export function deviceSignInPlugin(options: DeviceSignInOptions): BetterAuthPlug
     const user = (await ctx.context.internalAdapter.findUserById(grant.userId)) as (ClientUser & { email: string; name: string }) | null;
     if (!user) throw refuse("no_user", grant.kind);
     // A token never follows a moved account.
-    if (clientTenant(user) !== grant.tenantId) throw refuse("wrong_user", grant.kind);
+    if (!grantFits(user, grant)) throw refuse("wrong_user", grant.kind);
     if (await blocked(grant.tenantId)) throw refuse("tenant_blocked", grant.kind);
+    if (grant.agency) {
+      // Agency: the same one-day session as inside HighLevel (do not remember), bound to the client.
+      if (!options.bindAgencySession) throw refuse("agency_not_configured", grant.kind);
+      const session = await ctx.context.internalAdapter.createSession(grant.userId, true).catch(() => null);
+      if (!session) throw refuse("no_session", grant.kind);
+      const isBound = await Promise.resolve()
+        .then(() => options.bindAgencySession?.({ userId: grant.userId, tenantId: grant.tenantId, sessionToken: session.token }) ?? false)
+        .catch(() => false);
+      if (!isBound) {
+        await ctx.context.internalAdapter.deleteSession(session.token).catch(() => {});
+        throw refuse("agency_bind_failed", grant.kind);
+      }
+      await setSessionCookie(ctx, { session, user: user as never }, true);
+      return;
+    }
     // The session create hook (api/auth.ts) also refuses a turned-off user or a blocked tenant.
     const session = await ctx.context.internalAdapter.createSession(grant.userId, false).catch(() => null);
     if (!session) throw refuse("no_session", grant.kind);
@@ -329,7 +359,7 @@ export function deviceSignInPlugin(options: DeviceSignInOptions): BetterAuthPlug
           throw refuse("invalid_or_used");
         }
         if (!user) throw refuse("no_user");
-        if (clientTenant(user) !== grant.tenantId) throw refuse("wrong_user");
+        if (!grantFits(user, grant)) throw refuse("wrong_user");
         if (await blocked(grant.tenantId)) throw refuse("tenant_blocked");
         const body = await previewOf(ctx, grant, user);
         audit("device_sign_in_code_preview", { outcome: "ok", userId: grant.userId, tenantId: grant.tenantId });
@@ -361,7 +391,7 @@ export function deviceSignInPlugin(options: DeviceSignInOptions): BetterAuthPlug
         }
         if (!grant) throw refuse("invalid_or_used");
         if (!user) throw refuse("no_user", grant.kind);
-        if (clientTenant(user) !== grant.tenantId) throw refuse("wrong_user", grant.kind);
+        if (!grantFits(user, grant)) throw refuse("wrong_user", grant.kind);
         if (await blocked(grant.tenantId)) throw refuse("tenant_blocked", grant.kind);
         const body = await previewOf(ctx, grant, user);
         audit("device_sign_in_preview", { outcome: "ok", kind: grant.kind, userId: grant.userId, tenantId: grant.tenantId, sameAsCurrent: String(body.sameAsCurrent) });

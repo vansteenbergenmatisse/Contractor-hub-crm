@@ -401,6 +401,22 @@ export function createHighLevelClient(config: HighLevelClientConfig) {
     return parseUsers(json.users as unknown[]);
   }
 
+  // GET /users/search across a whole agency (companyId, no locationId) with the AGENCY token: the
+  // agency access check (auth, user decision 2026-11-28). Same documented call as searchUsers; the
+  // docs list the agency token for it. Not yet seen on a real response (hl-api-notes.md).
+  async function searchCompanyUsers(agencyAccessToken: string, companyId: string, query: string): Promise<HighLevelUser[]> {
+    const what = "agency user search";
+    const params = new URLSearchParams({ companyId, query, limit: String(USER_SEARCH_LIMIT) });
+    const json = await requestJson(what, `/users/search?${params.toString()}`, {
+      method: "GET",
+      headers: { authorization: `Bearer ${agencyAccessToken}`, version: API_VERSION },
+    });
+    if (!Array.isArray(json.users)) {
+      throw new Error(`HighLevel ${what} returned an unexpected response.`);
+    }
+    return parseUsers(json.users as unknown[]);
+  }
+
   // Unknown fields are ignored; an entry without a string id and email is dropped. The name falls
   // back to first and last name.
   function parseUsers(list: unknown[]): HighLevelUser[] {
@@ -575,7 +591,7 @@ export function createHighLevelClient(config: HighLevelClientConfig) {
     }
   }
 
-  return { exchangeAgencyCode, exchangeCode, listAgencyLocations, listCustomValues, listLocationUsers, listInstalledLocations, mintLocationToken, readInstallToFutureLocations, refreshToken, requestContactSearch, requestCustomValues, requestMediaCreateFolder, requestMediaFiles, requestMediaTrash, requestMediaUpload, requestUpdateCustomValue, searchUsers };
+  return { exchangeAgencyCode, exchangeCode, listAgencyLocations, listCustomValues, listLocationUsers, listInstalledLocations, mintLocationToken, readInstallToFutureLocations, refreshToken, requestContactSearch, requestCustomValues, requestMediaCreateFolder, requestMediaFiles, requestMediaTrash, requestMediaUpload, requestUpdateCustomValue, searchCompanyUsers, searchUsers };
 }
 
 // Ids of people a parsed user list named but dropped for having no email. They are still in

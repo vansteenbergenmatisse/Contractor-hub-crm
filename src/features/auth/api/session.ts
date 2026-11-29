@@ -12,6 +12,7 @@ export async function readSession(auth: Auth, headers: Headers): Promise<Session
     disabledAt?: Date | null;
   };
   return {
+    sessionId: session.session.id,
     id: user.id,
     email: user.email,
     name: user.name,

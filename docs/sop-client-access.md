@@ -128,7 +128,7 @@ Every refusal screen has **Try again**. Fix the cause, then they tap it.
 
 | What the owner sees | What to do |
 |---|---|
-| "You are signed in with an agency login…" | They are using an agency login. Use a user of that sub-account. (To look at a client yourself, use **View client**.) |
+| "You are signed in with an agency login…" | Agency logins get in to every client's CRM from the CRM menu, with full access, but only Forge Forward's own agency users. This login is not one: use a user of that sub-account. (To look at a client without changing anything, use **View client**.) |
 | "Your HighLevel user is not part of this business yet…" | Add them in **Settings → My Staff** (Part 1.3). |
 | "This CRM is turned off for this business…" | On **Clients**, click **Turn on login** on their row. |
 | "This business is not connected to the CRM yet…" | Redo Part 1.1 (Connect sub-accounts). |

@@ -34,6 +34,8 @@ model Tenant {
   syncState     TenantSyncState?
   loginLock     TenantLoginLock?
   valueLocks    CustomValueLock[]
+  // Agency sessions bound to this client (AgencySession).
+  agencySessions AgencySession[]
 }
 
 // "Turn off login" for a whole client. A row means login is off; no row (the default) means on.
@@ -126,6 +128,7 @@ model User {
   accounts       Account[]
   invitesCreated Invite[]
   unusedMarker   UnusedAccountMarker?
+  agencyAccount  AgencyAccount?
 
   @@index([tenantId])
 }
@@ -152,8 +155,33 @@ model Session {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
+  agencyBinding AgencySession?
 
   @@index([userId])
+}
+
+// Agency access (user decision 2026-11-28): Forge Forward's agency users in HighLevel get into every
+// client's CRM from the CRM menu, with owner-level access to that one client. New tables only (the
+// migrations stay additive, see tests/prisma/migrations.test.ts), so no new UserRole value:
+// - AgencyAccount marks a CRM account as an agency account. Its User row has role `office` and no
+//   tenant, which every other path treats as "not signed in" (guards need a tenant for office).
+// - AgencySession binds one session to one client. Written only by the /embed sign-in (after
+//   HighLevel's API confirmed the email is an agency user of that client's agency) and by the
+//   full-screen handoff that follows it. Never from request input. Gone with the session or tenant.
+model AgencyAccount {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model AgencySession {
+  sessionId String   @id
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([tenantId])
 }
 
 model Account {

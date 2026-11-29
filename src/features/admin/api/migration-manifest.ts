@@ -13,4 +13,5 @@ export const MIGRATION_MANIFEST: readonly string[] = [
   "20261123120000_tenant_login_lock",
   "20261123140000_route_start_notification",
   "20261124120000_custom_value_lock",
+  "20261128120000_agency_access",
 ];

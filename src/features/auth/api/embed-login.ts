@@ -26,6 +26,9 @@ export type EmbedLoginOptions = {
   resolveUserId: (payload: string) => Promise<EmbedResolution>;
   // After the session is inserted: true only if the account is still in that tenant.
   confirmSession?: (input: { userId: string; tenantId: string; sessionToken: string }) => Promise<boolean>;
+  // For an agency sign-in (api/agency-access.ts): after the session is inserted, bind it to the client
+  // it was resolved for, or delete it and answer false. Left out, every agency sign-in is refused.
+  bindAgencySession?: (input: { userId: string; tenantId: string; sessionToken: string }) => Promise<boolean>;
   // Also answer with a single-use, 2-minute handoff token (api/device-sign-in.ts), so the framed page
   // can continue full-screen. Off unless set; a failure to make one never fails the sign-in.
   handoff?: boolean;
@@ -34,16 +37,25 @@ export type EmbedLoginOptions = {
 // `who`: HighLevel's user type and role from the decrypted user data (never the email or an id), used
 // to tell an agency login apart and written to the refusal log line.
 export type EmbedWho = { type?: string; role?: string };
-export type EmbedResolution = string | null | { reason: string; who?: EmbedWho } | { userId: string; tenantId: string };
+// `access: "agency"`: a Forge Forward agency user confirmed by HighLevel's API; the session is bound to
+// `tenantId` (AgencySession) and acts as that client's owner, never as admin.
+export type EmbedResolution =
+  | string
+  | null
+  | { reason: string; who?: EmbedWho }
+  | { userId: string; tenantId: string; access?: "agency" };
 
 // The internal reason (log only) as the small public code the /embed page turns into a message.
-// An agency login is never on a sub-account's user list; it is told by HighLevel's `type`, as in
-// provisioning ("agency"). Anything not listed is "other".
+// Since 2026-11-28 a Forge Forward agency user gets in (api/agency-access.ts). `agency_user` is now
+// only for an agency login HighLevel does NOT list as a user of this client's agency (another agency,
+// or removed): it still needs a team-member login of this business. A failed or impossible check is
+// "other" (try again / ask Forge Forward). Anything not listed is "other".
 export function embedDenialCode(reason: string, who?: EmbedWho): EmbedDenialCode {
   switch (reason) {
     case "not_in_location":
       return who?.type?.toLowerCase() === "agency" ? "agency_user" : "not_in_location";
     case "skipped_agency":
+    case "agency_not_member":
       return "agency_user";
     case "skipped_removed":
       return "not_in_location";
@@ -104,12 +116,23 @@ export function embedLoginPlugin(options: EmbedLoginOptions & { appOrigin: strin
         const bound = resolved !== null && typeof resolved === "object" ? resolved : null;
         const userId = bound ? bound.userId : (resolved as string | null);
         if (!userId) throw refuse("no_match");
+        const agency = bound?.access === "agency";
+        if (agency && !options.bindAgencySession) throw refuse("agency_not_configured");
         const user = await ctx.context.internalAdapter.findUserById(userId);
         if (!user) throw refuse("no_user");
         // The session create hook (api/auth.ts) refuses a turned-off user: no session comes back.
         const session = await ctx.context.internalAdapter.createSession(userId, true).catch(() => null);
         if (!session) throw refuse("no_session");
-        if (bound) {
+        if (bound && agency) {
+          // Bound to this one client before any cookie is sent. Fails closed.
+          const isBound = await Promise.resolve()
+            .then(() => options.bindAgencySession?.({ userId: bound.userId, tenantId: bound.tenantId, sessionToken: session.token }) ?? false)
+            .catch(() => false);
+          if (!isBound) {
+            await ctx.context.internalAdapter.deleteSession(session.token).catch(() => {});
+            throw refuse("agency_bind_failed");
+          }
+        } else if (bound) {
           // The account may have moved to another client since it was resolved. Fails closed.
           const stillThere = await Promise.resolve()
             .then(() => options.confirmSession?.({ userId: bound.userId, tenantId: bound.tenantId, sessionToken: session.token }) ?? false)
@@ -124,7 +147,16 @@ export function embedLoginPlugin(options: EmbedLoginOptions & { appOrigin: strin
         // does not send: the next session read would then extend this one-day session to a year.
         const dontRemember = ctx.context.authCookies.dontRememberToken;
         await ctx.setSignedCookie(dontRemember.name, "true", ctx.context.secret, { ...dontRemember.attributes, sameSite: "none", secure: true });
-        audit("embed_login", { outcome: "ok", userId });
+        audit("embed_login", { outcome: "ok", userId, ...(agency && bound ? { access: "agency", tenantId: bound.tenantId } : {}) });
+        if (options.handoff && agency && bound) {
+          // The full-screen handoff keeps the client: the redeem binds the new session to it again.
+          const issued = await issueDeviceToken(ctx.context.internalAdapter as never, { kind: "handoff", userId, tenantId: bound.tenantId, agency: true }).catch(() => null);
+          if (issued) {
+            audit("device_handoff", { outcome: "issued", userId, tenantId: bound.tenantId, access: "agency" });
+            return ctx.json({ ok: true, handoff: issued.token });
+          }
+          return ctx.json({ ok: true });
+        }
         if (options.handoff) {
           // Only for the tenant this sign-in was resolved for, and only for a client's person.
           const tenantId = clientTenant(user as never);
