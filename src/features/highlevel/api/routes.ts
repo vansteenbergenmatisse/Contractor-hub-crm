@@ -8,7 +8,8 @@ import { createMediaAdapter, createMediaLibraryAdapter } from "./media-write";
 import { listLocationUsersWithRetry } from "./location-users";
 import { CONTACTS_PAGE_SIZE, readContactsPage, readContactsThrottled } from "./contacts";
 import type { AgencyLocation, ContactsRead, CustomValue, HighLevelUser, InstalledLocation, SaveLocationConnectionInput, SearchUsersQuery } from "../types";
-import { createTokenService } from "./token-service";
+import { createTokenService, TokenServiceError } from "./token-service";
+import { checkAgencyMembershipWith, type AgencyMembership } from "./agency-members";
 import { withStoredLocationToken } from "./stored-token";
 import { renewDueTokens, type TokenRenewalSummary } from "./token-renewal";
 import { handleOAuthStart } from "./start";
@@ -108,6 +109,28 @@ export async function searchLocationUsers(
   const client = buildClient(env);
   const tokens = buildTokenService(env, client);
   return searchUsersWithRetry({ getLocationToken: tokens.getLocationToken, searchUsers: client.searchUsers }, tenantId, query);
+}
+
+// Is this email an active agency user of this agency? (api/agency-members.ts). The company id comes
+// from the server (the tenant's stored companyId), never from request input. A refused agency token
+// (the agency must reinstall) counts as "no_agency"; any other failure throws.
+export async function checkAgencyMembership(companyId: string, email: string): Promise<AgencyMembership> {
+  const env = parseEnv("highlevel");
+  const client = buildClient(env);
+  const tokens = buildTokenService(env, client);
+  const getAgencyToken = async (id: string, options?: { rejectedToken?: string }) => {
+    try {
+      return await tokens.getAgencyToken(id, options);
+    } catch (error) {
+      if (error instanceof TokenServiceError && error.code === "agency_unavailable") return null;
+      throw error;
+    }
+  };
+  return checkAgencyMembershipWith(
+    { getAgencyToken, searchCompanyUsers: client.searchCompanyUsers, claimRenewal: (id) => claimForcedRefresh(`agency-user-check:${id}`) },
+    companyId,
+    email,
+  );
 }
 
 // Users of one sub-account as HighLevel lists them now (the source of truth for the CRM's users).

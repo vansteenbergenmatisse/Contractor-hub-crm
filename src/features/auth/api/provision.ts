@@ -120,6 +120,9 @@ export async function provisionGhlUser(deps: ProvisionDeps, input: GhlUserInput)
   const linkExisting = async (): Promise<ProvisionResult | null> => {
     const existing = await deps.store.findUserByEmail(email);
     if (!existing) return null;
+    // A tenantless account that is not an admin is an agency account (api/agency-access.ts): it never
+    // becomes a client's user ("one email = one account").
+    if (existing.tenantId === null && existing.role !== "admin") return { outcome: "skipped_conflict", userId: null };
     if (existing.tenantId !== input.tenantId || existing.role === "admin") {
       const moved = await tryMoveAccount(deps.moves, input.moveProof, existing, {
         tenantId: input.tenantId,

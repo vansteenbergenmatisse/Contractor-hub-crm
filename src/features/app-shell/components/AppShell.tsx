@@ -5,7 +5,7 @@ import type { Business, SearchRow } from "../types";
 import { GestureLayer } from "./GestureLayer";
 import { ShellFrame } from "./ShellFrame";
 
-type ShellProps = { business: Business; searchRows: readonly SearchRow[]; initialInboxCount?: number; children: ReactNode };
+type ShellProps = { business: Business; searchRows: readonly SearchRow[]; initialInboxCount?: number; children: ReactNode; canPairDevice?: boolean };
 
 // The signed-in frame: side menu on a computer, top bar, floating tab bar and a menu drawer on a
 // phone, the page action bar, and the shared pop-ups. Pages render inside it as `children`.

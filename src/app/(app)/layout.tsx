@@ -37,7 +37,7 @@ export default async function AppLayout({ children, newLead }: { children: React
   ]);
   // Keyed by user and tenant (hashed, keys reach the browser): another signed-in user gets a new frame.
   return (
-    <AppShell key={frameKey(user.id, user.tenantId)} business={business} searchRows={SEARCH_ROWS}>
+    <AppShell key={frameKey(user.id, user.tenantId)} business={business} searchRows={SEARCH_ROWS} canPairDevice={!user.agency}>
       {viewing ? <ClientViewBanner name={business.name} /> : null}
       {mailboxPrompt.show ? <MailboxPromptCard token={mailboxPrompt.token} /> : null}
       {children}

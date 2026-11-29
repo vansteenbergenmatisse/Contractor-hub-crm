@@ -76,6 +76,9 @@ export type {
   WebhookEventInput,
 } from "./types";
 export { searchUsersWithRetry } from "./api/search-users";
+export { checkAgencyMembership } from "./api/routes";
+export { checkAgencyMembershipWith } from "./api/agency-members";
+export type { AgencyMembership } from "./api/agency-members";
 export { CustomValuesNotConnectedError, listCustomValuesWithRetry } from "./api/custom-values";
 export {
   CONTACTS_PAGE_SIZE,

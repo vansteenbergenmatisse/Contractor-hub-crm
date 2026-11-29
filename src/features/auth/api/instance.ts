@@ -1,6 +1,8 @@
 import { parseEnv } from "@/shared/config";
 import { decryptUserContext, findEmbedCandidate, findEmbedTenant, resolveEmbedAccess } from "@/features/embed";
-import { listTenantUsers, searchLocationUsers } from "@/features/highlevel";
+import { checkAgencyMembership, listTenantUsers, searchLocationUsers } from "@/features/highlevel";
+import { cachedMembership, resolveAgencyAccess, type AgencyAccessDeps } from "./agency-access";
+import { bindAgencySession, createAgencyAccount, findAgencyBinding, findAgencyCandidate } from "../db/agency-access";
 import { createAuth, createInvitedUser, setUserDisabled, type Auth } from "./auth";
 import { provisionGhlUser, type ProvisionDeps } from "./provision";
 import { randomBytes } from "node:crypto";
@@ -55,6 +57,8 @@ export function loadSignInPage(client: unknown, hint: string | undefined): Promi
 // Log lines carry step names, reason codes and key names only: no email, no ids, no payload.
 export async function resolveEmbedLogin(payload: string, options: { provision?: boolean } = {}): Promise<string | null | { reason: string }> {
   const result = await resolveEmbedSession(payload, options);
+  // An agency sign-in is only valid as a bound session: a plain id would lose the client.
+  if (result !== null && typeof result === "object" && "access" in result) return { reason: "agency_needs_session" };
   if (result !== null && typeof result === "object") return "userId" in result ? result.userId : { reason: result.reason };
   return result;
 }
@@ -92,7 +96,23 @@ export async function resolveEmbedSession(payload: string, options: { provision?
     // is not reliable, see hl-api-notes.md).
     const users = await listTenantUsers(access.tenantId);
     const match = users.find((user) => !user.deleted && user.email.trim().toLowerCase() === context.email);
-    if (!match) return deny("not_in_location");
+    // Agency access (api/agency-access.ts): someone this sub-account does not list as its own user, who
+    // is either listed as agency-level or whose payload says "agency", is checked against HighLevel's
+    // agency user list. The payload's `type` only decides whether to ask; it never admits anyone.
+    const listedAsAgency = match?.roleType?.toLowerCase() === "agency";
+    if (!match || listedAsAgency) {
+      if (!listedAsAgency && context.type?.toLowerCase() !== "agency") return deny("not_in_location");
+      const tenant = await findEmbedTenant(context.activeLocation);
+      if (!tenant || tenant.tenantId !== access.tenantId) return deny("lookup_failed");
+      const result = await resolveAgencyAccess(getAgencyAccessDeps(), {
+        email: context.email,
+        name: match?.name ?? null,
+        tenantId: access.tenantId,
+        companyId: tenant.companyId,
+      });
+      console.info(JSON.stringify({ audit: "embed_resolve", step: "agency", outcome: "reason" in result ? result.reason : "ok" }));
+      return "reason" in result ? deny(result.reason) : result;
+    }
     const result = await provisionGhlUser(getProvisionDeps(), {
       tenantId: access.tenantId,
       ghlUserId: match.id,
@@ -109,6 +129,14 @@ export async function resolveEmbedSession(payload: string, options: { provision?
     console.error("Embed provisioning failed:", error instanceof Error ? error.name : "unknown error");
     return deny("provision_failed");
   }
+}
+
+// What the agency check needs, bound to HighLevel and the database. The membership memory lives as
+// long as the server instance (cachedMembership).
+let agencyMembership: AgencyAccessDeps["checkMembership"] | undefined;
+function getAgencyAccessDeps(): AgencyAccessDeps {
+  agencyMembership ??= cachedMembership((companyId, email) => checkAgencyMembership(companyId, email));
+  return { checkMembership: agencyMembership, findAccount: (email) => findAgencyCandidate(email), createAccount: (input) => createAgencyAccount(input) };
 }
 
 // Kept for callers that want a plain id or null (no account is created).
@@ -160,6 +188,7 @@ export function getAuth(): Auth {
       embedLogin: {
         resolveUserId: (payload) => resolveEmbedSession(payload),
         confirmSession: (input) => createMoveStore().confirmSessionTenant(input),
+        bindAgencySession: (input) => bindAgencySession(input),
       },
       isTenantBlocked: isTenantLoginBlocked,
       clearUnusedMarker: (userId) => createMoveStore().clearMarker(userId),
@@ -189,7 +218,7 @@ export async function authRoute(request: Request): Promise<Response> {
 const sessionFromRequest = (request: Request) => readSession(getAuth(), request.headers);
 
 export function getGuards() {
-  return createGuards({ getSession: sessionFromRequest, isTenantUninstalled: isTenantLoginBlocked });
+  return createGuards({ getSession: sessionFromRequest, isTenantUninstalled: isTenantLoginBlocked, agencyBinding: (input) => findAgencyBinding(input) });
 }
 
 // HighLevel's live user list for one sub-account: is this email a user there?
