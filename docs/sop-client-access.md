@@ -7,6 +7,8 @@
 
 The client uses **one login: their HighLevel email and password.** Every CRM comes from one HighLevel sub-account and opens from the **CRM** item in that sub-account's left menu, or from their own sign-in link.
 
+**Forge Forward team (agency logins):** open any client's sub-account in HighLevel and click **CRM**. You are signed in to that client's CRM with full access (the same as the owner), no setup needed. Opening **CRM** in another sub-account switches you to that client. The session lasts one day; open **CRM** again after that. The admin area (**Clients**) still needs your CRM admin login. *(new 28 Nov 2026, on dev, not tested live yet)*
+
 > **Status (28 Nov 2026):** this SOP describes the flow for **production** (`https://crm.forgeforward.io`). Production does not run this code yet. Do the one-time setup in Part 0 first. Two pieces are new (on dev since 28 Nov 2026) and not tested on a real phone yet: **Sign in with a code** and **Install the app**. Items marked *(not proven)* may still change.
 
 ---
