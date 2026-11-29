@@ -34,9 +34,11 @@ export type GuardDeps = {
   // True when the tenant's app was uninstalled in HighLevel: its users are then signed out at once.
   // A throw counts as "not signed in". Left out, the status is not checked.
   isTenantUninstalled?: (tenantId: string) => Promise<boolean>;
-  // The client an agency session is bound to (db/agency-access.ts), or null. Asked only for a
-  // tenantless account (an agency account or an admin). Left out, or failing, there is no binding.
-  agencyBinding?: (input: { sessionId: string; userId: string }) => Promise<{ tenantId: string; createdAt: Date } | null>;
+  // The client an agency session is bound to (db/agency-access.ts). Asked only for a tenantless
+  // account (an agency account or an admin). null: the session was never an agency session.
+  // tenantId null: it was one, but the binding is void (client deleted, account no longer allowed):
+  // not signed in. A throw also means not signed in. Left out, no session is treated as an agency one.
+  agencyBinding?: (input: { sessionId: string; userId: string }) => Promise<{ tenantId: string | null; createdAt: Date } | null>;
   now?: () => Date;
 };
 
@@ -52,8 +54,16 @@ export function createGuards(deps: GuardDeps) {
     // Agency access: the session, not the browser, names the client. Only a tenantless account can be
     // bound (an agency account is a tenantless office user; an admin acting as an agency user). The
     // effective user is that client's owner, never admin, so pages and tenantOf work unchanged.
-    if (user.tenantId === null && (user.role === "admin" || user.role === "office") && deps.agencyBinding && user.sessionId) {
-      const binding = await deps.agencyBinding({ sessionId: user.sessionId, userId: user.id }).catch(() => null);
+    if (user.tenantId === null && (user.role === "admin" || user.role === "office") && deps.agencyBinding) {
+      // Fails closed for every tenantless account, admins included: a session we cannot classify
+      // grants nothing (an embed-made admin session must never fall back to the admin area).
+      if (!user.sessionId) return null;
+      let binding: { tenantId: string | null; createdAt: Date } | null;
+      try {
+        binding = await deps.agencyBinding({ sessionId: user.sessionId, userId: user.id });
+      } catch {
+        return null;
+      }
       if (binding) {
         const age = (deps.now?.() ?? new Date()).getTime() - new Date(binding.createdAt).getTime();
         if (!(age >= 0 && age <= AGENCY_SESSION_MAX_MS)) return null;

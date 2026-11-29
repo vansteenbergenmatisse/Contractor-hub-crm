@@ -57,12 +57,14 @@ export async function bindAgencySession(
   });
 }
 
-// The client a session is bound to, or null. Only for a session of this user, and only while the
-// account is still an agency account or an admin. The guards check age and tenant status.
+// The client a session is bound to. null: this session was never an agency session. tenantId null:
+// it was one but is void (the client was deleted: the row stays with tenantId set to null; another
+// user's session; the account got a tenant or is no longer an agency account or admin). The guards
+// then refuse it, so an embed-made admin session never falls back to the admin area.
 export async function findAgencyBinding(
   input: { sessionId: string; userId: string },
   getClient: () => Client = getPrisma,
-): Promise<{ tenantId: string; createdAt: Date } | null> {
+): Promise<{ tenantId: string | null; createdAt: Date } | null> {
   const row = await getClient().agencySession.findUnique({
     where: { sessionId: input.sessionId },
     select: {
@@ -71,9 +73,11 @@ export async function findAgencyBinding(
       session: { select: { userId: true, user: { select: { role: true, tenantId: true, agencyAccount: { select: { userId: true } } } } } },
     },
   });
-  if (!row || row.session.userId !== input.userId) return null;
+  if (!row) return null;
+  const void_ = { tenantId: null, createdAt: row.createdAt };
+  if (row.session.userId !== input.userId) return void_;
   const user = row.session.user;
-  if (user.tenantId !== null) return null;
-  if (user.role !== "admin" && !(user.role === "office" && user.agencyAccount !== null)) return null;
+  if (user.tenantId !== null) return void_;
+  if (user.role !== "admin" && !(user.role === "office" && user.agencyAccount !== null)) return void_;
   return { tenantId: row.tenantId, createdAt: row.createdAt };
 }

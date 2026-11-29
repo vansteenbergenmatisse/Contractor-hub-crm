@@ -11,7 +11,7 @@ CREATE TABLE "AgencyAccount" (
 -- CreateTable
 CREATE TABLE "AgencySession" (
     "sessionId" TEXT NOT NULL,
-    "tenantId" TEXT NOT NULL,
+    "tenantId" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "AgencySession_pkey" PRIMARY KEY ("sessionId")
@@ -27,4 +27,4 @@ ALTER TABLE "AgencyAccount" ADD CONSTRAINT "AgencyAccount_userId_fkey" FOREIGN K
 ALTER TABLE "AgencySession" ADD CONSTRAINT "AgencySession_sessionId_fkey" FOREIGN KEY ("sessionId") REFERENCES "Session"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "AgencySession" ADD CONSTRAINT "AgencySession_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "AgencySession" ADD CONSTRAINT "AgencySession_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id") ON DELETE SET NULL ON UPDATE CASCADE;

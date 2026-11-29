@@ -73,6 +73,8 @@ describe("HighLevel's user list decides, not the payload type", () => {
     // The payload even claims a plain account user: the list wins.
     const cipher = payload({ email: "staff@agency.test", activeLocation: "loc_1", companyId: "co_1", type: "account", role: "admin" });
     expect(await resolveEmbedSession(cipher)).toEqual({ userId: "agency-1", tenantId: "t1", access: "agency" });
+    // Asked with the tenant's stored companyId (findEmbedTenant), never a value from the browser.
+    expect(checkAgencyMembership).toHaveBeenCalledWith("co_1", "staff@agency.test");
 
     checkAgencyMembership.mockResolvedValue("not_member");
     listTenantUsers.mockResolvedValue([{ id: "g8", email: "other@agency.test", name: "Other", deleted: false, roleType: "agency", role: "admin" }]);

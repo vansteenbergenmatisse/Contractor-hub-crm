@@ -15,6 +15,10 @@ export async function checkAgencyMembershipWith(
   deps: {
     getAgencyToken: (companyId: string, options?: { rejectedToken?: string }) => Promise<string | null>;
     searchCompanyUsers: (agencyAccessToken: string, companyId: string, query: string) => Promise<HighLevelUser[]>;
+    // One forced agency-token renewal per agency per window (like the location tokens'
+    // claimForcedRefresh): a 401 that a new token does not fix (a missing scope) must not rotate the
+    // agency refresh token on every CRM open. false or a throw: no renewal, the check fails.
+    claimRenewal?: (companyId: string) => Promise<boolean>;
   },
   companyId: string,
   email: string,
@@ -27,6 +31,7 @@ export async function checkAgencyMembershipWith(
     users = await deps.searchCompanyUsers(token, companyId, wanted);
   } catch (error) {
     if (!(error instanceof HighLevelHttpError) || error.status !== 401) throw error;
+    if (deps.claimRenewal && !(await deps.claimRenewal(companyId).catch(() => false))) throw error;
     const renewed = await deps.getAgencyToken(companyId, { rejectedToken: token });
     if (!renewed) return "no_agency";
     users = await deps.searchCompanyUsers(renewed, companyId, wanted);

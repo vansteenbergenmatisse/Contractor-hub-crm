@@ -167,7 +167,9 @@ model Session {
 //   tenant, which every other path treats as "not signed in" (guards need a tenant for office).
 // - AgencySession binds one session to one client. Written only by the /embed sign-in (after
 //   HighLevel's API confirmed the email is an agency user of that client's agency) and by the
-//   full-screen handoff that follows it. Never from request input. Gone with the session or tenant.
+//   full-screen handoff that follows it. Never from request input. Gone with the session. When the
+//   client is deleted the row stays with tenantId null: it still marks the session as an agency one,
+//   so the guards refuse it (an admin's embed session never falls back to the admin area).
 model AgencyAccount {
   userId    String   @id
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -177,8 +179,8 @@ model AgencyAccount {
 model AgencySession {
   sessionId String   @id
   session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  tenantId  String
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId  String?
+  tenant    Tenant?  @relation(fields: [tenantId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
 
   @@index([tenantId])

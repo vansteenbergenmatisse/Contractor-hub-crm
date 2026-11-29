@@ -126,7 +126,11 @@ export async function checkAgencyMembership(companyId: string, email: string): P
       throw error;
     }
   };
-  return checkAgencyMembershipWith({ getAgencyToken, searchCompanyUsers: client.searchCompanyUsers }, companyId, email);
+  return checkAgencyMembershipWith(
+    { getAgencyToken, searchCompanyUsers: client.searchCompanyUsers, claimRenewal: (id) => claimForcedRefresh(`agency-user-check:${id}`) },
+    companyId,
+    email,
+  );
 }
 
 // Users of one sub-account as HighLevel lists them now (the source of truth for the CRM's users).
