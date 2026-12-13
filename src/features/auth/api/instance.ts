@@ -1,6 +1,7 @@
 import { parseEnv } from "@/shared/config";
 import { decryptUserContext, findEmbedCandidate, findEmbedTenant, resolveEmbedAccess } from "@/features/embed";
-import { checkAgencyMembership, listTenantUsers, searchLocationUsers } from "@/features/highlevel";
+import { after } from "next/server";
+import { checkAgencyMembership, createSignInCodeMessengerFromEnv, listTenantUsers, searchLocationUsers } from "@/features/highlevel";
 import { cachedMembership, resolveAgencyAccess, type AgencyAccessDeps } from "./agency-access";
 import { bindAgencySession, createAgencyAccount, findAgencyBinding, findAgencyCandidate } from "../db/agency-access";
 import { createAuth, createInvitedUser, setUserDisabled, type Auth } from "./auth";
@@ -35,6 +36,8 @@ import type { EmbedResolution, EmbedWho } from "./embed-login";
 import { parseSignInSlug, resolveHighLevelSignIn, type HighLevelSignIn } from "./highlevel-sign-in";
 import { findLocationIdBySlug, findSignInSlugByTenant } from "../db/highlevel-sign-in";
 import { resolveSignInPage, type SignInPage } from "./sign-in-hint";
+import { createSignInOtpSender } from "./sign-in-otp-delivery";
+import { signInOtpStore } from "../db/sign-in-otp";
 
 // The "Sign in with HighLevel" target for /sign-in (?client= is checked here; a malformed value
 // causes no lookup). HIGHLEVEL_CRM_MENU_URL is read per call so the build needs no env.
@@ -196,6 +199,22 @@ export function getAuth(): Auth {
       appUrl: env.APP_URL,
       deviceSignIn: true,
       signInHint: { slugForTenant: (tenantId) => findSignInSlugByTenant(tenantId) },
+      // "Sign in with a code" by email or text. The messenger is built per call, so
+      // SIGN_IN_CODE_SENDER_LOCATION_ID and the HighLevel env are read when a code is asked for.
+      signInOtp: {
+        store: signInOtpStore,
+        sender: createSignInOtpSender({
+          messenger: {
+            ready: () => createSignInCodeMessengerFromEnv().ready(),
+            send: (message) => createSignInCodeMessengerFromEnv().send(message),
+            readUserPhone: (tenantId, hlUserId, email) => createSignInCodeMessengerFromEnv().readUserPhone(tenantId, hlUserId, email),
+          },
+          findLink: findLinkByUserId,
+        }),
+        limit: (key, limit, windowMs) => hitRateLimit(key, limit, windowMs, new Date()),
+        // After the answer is sent, so its timing does not tell whether the email has an account.
+        defer: (task) => after(task),
+      },
     });
   }
   return instance;

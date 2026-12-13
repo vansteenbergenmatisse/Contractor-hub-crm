@@ -183,3 +183,21 @@ Sources read in this session: help.gohighlevel.com article 48001185767 (custom m
 **Choice made (reversible):** one env value, `HIGHLEVEL_CRM_MENU_URL`, a template with `{locationId}`. An agency-level custom menu link has one id for every sub-account it is shown in (Claude's reading of "one link, pick the sub-accounts"; not stated outright), so one template covers every client, and a white-label host works the same way. A per-tenant admin field was not chosen: it needs a new table (migration) and a paste per client for a value that should be the same everywhere. If the live test shows the id differs per sub-account, switch to a per-tenant value then.
 
 **Old open questions (from the removed 2026-11-20 plan `docs/gohighlevel-integration.md`).** It listed as unverified: the token `user_type` values (Company vs Location), token lifetimes, whether agency-level access needs a specific HighLevel plan, rate limits (a third-party source said 100 per 10 seconds and 200,000 per day; the 2026-11-24 research found the burst limit of 100 per 10 seconds per location in HighLevel's docs), and token caps for Private Integrations (not used here). The install, token renewal and agency-to-location minting are built and run on dev, so the first three are settled in practice for this app; the daily cap was not checked against HighLevel's own docs.
+
+# Sign-in codes by email and text: facts read from HighLevel's OpenAPI files (2026-12-12)
+
+Used by auth's "Sign in with a code" (`src/features/highlevel/api/sign-in-code-message.ts`). Source: the OpenAPI files `apps/contacts.json`, `apps/conversations.json` and `apps/users.json` in the GoHighLevel/highlevel-api-docs repository (main branch, fetched 2026-12-12). No call was made to HighLevel; every answer below is UNVERIFIED on a real response.
+
+**Sender.** Forge Forward's own sub-account, named by `SIGN_IN_CODE_SENDER_LOCATION_ID` (a location id). The app must be installed there; its stored location token is used through the token service (one refresh and retry on a 401).
+
+**Used:**
+- `POST /contacts/upsert`, `Version: 2021-07-28`, scope `contacts.write`. Body: only `locationId` (the one required field) plus either `email` or `phone`, so an existing contact's other fields are not overwritten. The docs say the match follows the sub-account's "Allow Duplicate Contact" setting. Answer 200: `{ new, contact: { id, locationId, ... }, traceId }`. The code needs `contact.id`, and refuses a `contact.locationId` that is not the sender's.
+- `POST /conversations/messages`, `Version: 2021-04-15`, scope `conversations/message.write`. Email: `{ type: "Email", contactId, emailTo, subject, message, html }`. Text: `{ type: "SMS", contactId, toNumber, message }`. Answer 200: `{ conversationId, messageId, status, ... }`; the code needs `messageId`.
+- `GET /users/{userId}`, `Version: 2021-07-28`, scope `users.readonly` (Location-Access listed). Answer 200: `{ id, name, firstName, lastName, email, phone, extension, permissions, scopes, roles, lcPhone, platformLanguage }`. Read with the CLIENT's own location token; the phone is used only when `id` and `email` match the CRM account, and only in E.164 (`toE164`).
+
+**Unverified or odd in the docs:**
+- The send-message schema lists `subType` and `status` as required. Both look like documentation slips for outbound messages (`status` is an inbound or custom-provider field); the code does not send them. If HighLevel answers 422 for their absence, that is the first thing to check on staging.
+- Whether an SMS goes out needs a phone number (LC Phone or Twilio) on the sender sub-account; not stated on the endpoint. Whether an Email goes out needs a sending domain or mailbox on that sub-account; not stated either.
+- Whether `toNumber` and `emailTo` change the recipient or are only checked against the contact: the docs say `emailTo` must be "associated with the contact". Both are set to the same value the contact was upserted with.
+- Rate limits for messages: not stated beyond the general 100 per 10 seconds per location.
+- Error bodies: not used (status only); log lines carry no code, email or phone.

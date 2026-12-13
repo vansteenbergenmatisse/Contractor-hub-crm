@@ -222,7 +222,12 @@ export type DeviceSignInOptions = {
   describeTenant?: (tenantId: string) => Promise<string | null>;
 };
 
-export function deviceSignInPlugin(options: DeviceSignInOptions): BetterAuthPlugin {
+export type SessionGrant = Grant;
+
+// The one way a spent link or code becomes a session: the device sign-in below and the emailed or
+// texted sign-in code (api/sign-in-otp.ts) both use it, so the account, tenant and login-lock checks
+// and the cookie are the same for every way in.
+export function createSessionStarter(options: Pick<DeviceSignInOptions, "isTenantBlocked" | "bindAgencySession">) {
   const blocked = async (tenantId: string) => {
     if (!options.isTenantBlocked) return false;
     try {
@@ -231,9 +236,6 @@ export function deviceSignInPlugin(options: DeviceSignInOptions): BetterAuthPlug
       return true;
     }
   };
-  // Better Auth keys each rule on address and path, so every path below is its own 10-a-minute bucket.
-  const isRateLimited = (path: string) =>
-    path === "/device-sign-in" || path === "/device-sign-in-preview" || path === "/device-pairing" || path === "/device-sign-in-code" || path === "/device-sign-in-code-preview";
   // After a link or code was spent: the account must still be this tenant's person and the tenant open,
   // then a normal first-party session starts on this device. Throws refuse(...) otherwise.
   const startSession = async (ctx: GenericEndpointContext, grant: Grant, refuse: (reason: string, kind?: DeviceTokenKind) => APIError) => {
@@ -264,6 +266,14 @@ export function deviceSignInPlugin(options: DeviceSignInOptions): BetterAuthPlug
     // long lifetime. It also expires an old "do not remember" cookie left by the framed sign-in.
     await setSessionCookie(ctx, { session, user: user as never }, false);
   };
+  return { blocked, startSession };
+}
+
+export function deviceSignInPlugin(options: DeviceSignInOptions): BetterAuthPlugin {
+  const { blocked, startSession } = createSessionStarter(options);
+  // Better Auth keys each rule on address and path, so every path below is its own 10-a-minute bucket.
+  const isRateLimited = (path: string) =>
+    path === "/device-sign-in" || path === "/device-sign-in-preview" || path === "/device-pairing" || path === "/device-sign-in-code" || path === "/device-sign-in-code-preview";
   // What a preview (link or code) answers: the masked person, the business name, and whether this
   // browser is already signed in as that person.
   const previewOf = async (ctx: GenericEndpointContext, grant: Grant, user: { email: string }): Promise<DeviceSignInPreview> => {
