@@ -10,6 +10,9 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: 
 // CRM added to an iPhone Home Screen.
 const HIGHLEVEL = { href: "https://app.example-hl.test/", direct: false };
 const INSTALLED_LINE = "In the installed app, sign in with a code from your CRM on another device, or with your email and password.";
+// With HighLevel (user request 2026-12-12) the code option first asks for an email to send a code to;
+// the pairing code is behind "I have a code from my computer".
+const INSTALLED_LINE_HL = "In the installed app, sign in with a code. We email or text it to you.";
 
 function stubFetch(status: number) {
   const fetchMock = vi.fn(async () => new Response("{}", { status }));
@@ -24,7 +27,11 @@ function stubStandalone(standalone: boolean) {
 beforeEach(() => replace.mockClear());
 afterEach(() => vi.unstubAllGlobals());
 
-const openCodeForm = () => fireEvent.click(screen.getByRole("button", { name: "Sign in with a code" }));
+const openCodeForm = () => {
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with a code" }));
+  const pairing = screen.queryByRole("button", { name: "I have a code from my computer" });
+  if (pairing) fireEvent.click(pairing);
+};
 const codeInput = () => screen.getByLabelText("Code") as HTMLInputElement;
 
 describe("Sign in with a code on /sign-in", () => {
@@ -33,9 +40,9 @@ describe("Sign in with a code on /sign-in", () => {
     const option = screen.getByRole("button", { name: "Sign in with a code" });
     expect(option.className).toContain("is-plain");
     expect(screen.getByRole("link", { name: "Sign in with HighLevel" }).className).toContain("is-fill");
-    // Visible without scrolling: it comes before the email and password form.
-    const email = screen.getByLabelText("Email");
-    expect(option.compareDocumentPosition(email) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Visible without scrolling: it comes before the link to the email and password form.
+    const password = screen.getByRole("button", { name: "Use a password instead" });
+    expect(option.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("also shows the option without HighLevel", () => {
@@ -108,14 +115,15 @@ describe("Sign in with a code on /sign-in", () => {
     stubStandalone(false);
     render(<SignInForm highLevel={HIGHLEVEL} />);
     expect(screen.queryByText(INSTALLED_LINE)).toBeNull();
+    expect(screen.queryByText(INSTALLED_LINE_HL)).toBeNull();
     expect(screen.queryByLabelText("Code")).toBeNull();
   });
 
   it("in the installed app, puts the code first and open, with one line of help", async () => {
     stubStandalone(true);
     render(<SignInForm highLevel={HIGHLEVEL} />);
-    await waitFor(() => expect(screen.getByText(INSTALLED_LINE)).toBeInTheDocument());
-    const input = codeInput();
+    await waitFor(() => expect(screen.getByText(INSTALLED_LINE_HL)).toBeInTheDocument());
+    const input = screen.getByLabelText("Email");
     const highLevel = screen.getByRole("link", { name: "Sign in with HighLevel" });
     expect(input.compareDocumentPosition(highLevel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

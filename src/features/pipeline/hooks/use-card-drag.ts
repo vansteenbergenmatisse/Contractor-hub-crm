@@ -13,17 +13,26 @@ const GROUP_HOVER_MS = 500;
 export type CardDragOptions = {
   // The stage in view when a drag starts; Escape brings it back.
   stage: number;
-  canDrag: (i: number) => boolean;
-  canDrop: (i: number, to: number) => boolean;
-  onDrop: (i: number, to: number) => void;
+  // `row` is the card's data-row-id read when the drag started. The real board uses it, not `i`: its
+  // card order can change during a drag (a failed move or an Undo), and `i` would then name another card.
+  canDrag: (i: number, row: string | null) => boolean;
+  canDrop: (i: number, to: number, row: string | null) => boolean;
+  onDrop: (i: number, to: number, row: string | null) => void;
   // Show this stage (and so its group).
   onView: (stage: number) => void;
+  // The real board: its cards' row ids are not indexes and its tabs are groups of five columns.
+  // Left out, the 11-stage mock board's rules apply.
+  indexOfRow?: (rowId: string | null) => number;
+  groupOf?: (stage: number) => number;
+  groupFirst?: (group: number) => number;
 };
 
 function columnsOf(grid: HTMLElement) {
   return Array.from(grid.querySelectorAll<HTMLElement>(".fd-kh")).map((h) => {
     const r = h.getBoundingClientRect();
-    return { stage: Number(/\bis-s(\d+)/.exec(h.className)?.[1] ?? -1), left: r.left, right: r.right };
+    // A header names its stage in data-stage (real board) or in its is-sN class (mock board).
+    const stage = h.dataset.stage ?? /\bis-s(\d+)/.exec(h.className)?.[1] ?? "-1";
+    return { stage: Number(stage), left: r.left, right: r.right };
   });
 }
 
@@ -98,8 +107,9 @@ export function useCardDrag(grid: RefObject<HTMLElement | null>, count: number, 
       const target = event.target instanceof Element ? event.target : null;
       if (!target || target.closest("button, a, input, select, textarea, label")) return;
       const el = target.closest<HTMLElement>(".fd-kc");
-      const i = cardIndexOfRow(el?.getAttribute("data-row-id") ?? null, count);
-      if (!el || i < 0 || !opts.current.canDrag(i)) return;
+      const row = el?.getAttribute("data-row-id") ?? null;
+      const i = opts.current.indexOfRow ? opts.current.indexOfRow(row) : cardIndexOfRow(row, count);
+      if (!el || i < 0 || !opts.current.canDrag(i, row)) return;
       stopDrag?.();
       const { clientX: x0, clientY: y0, pointerId: id } = event;
       const startStage = opts.current.stage;
@@ -140,16 +150,16 @@ export function useCardDrag(grid: RefObject<HTMLElement | null>, count: number, 
         }
         ghost.style.transform = `translate(${dx}px, ${dy}px)`;
         const stage = stageUnder(root, e.clientX, e.clientY);
-        setOver(stage >= 0 && opts.current.canDrop(i, stage) ? stage : -1);
+        setOver(stage >= 0 && opts.current.canDrop(i, stage, row) ? stage : -1);
         const g = groupUnder(root, e.clientX, e.clientY);
         if (g === hover) return;
         hover = g;
         clearTimeout(timer);
-        if (g < 0 || g === groupOf(opts.current.stage)) return;
+        if (g < 0 || g === (opts.current.groupOf ?? groupOf)(opts.current.stage)) return;
         timer = setTimeout(() => {
           switched = true;
           setOver(-1);
-          opts.current.onView(GROUPS[g].first);
+          opts.current.onView(opts.current.groupFirst ? opts.current.groupFirst(g) : GROUPS[g].first);
         }, GROUP_HOVER_MS);
       };
       const up = (e: PointerEvent) => {
@@ -160,7 +170,7 @@ export function useCardDrag(grid: RefObject<HTMLElement | null>, count: number, 
         if (cancelled) return;
         const to = stageUnder(root, e.clientX, e.clientY);
         reset();
-        if (to >= 0 && opts.current.canDrop(i, to)) opts.current.onDrop(i, to);
+        if (to >= 0 && opts.current.canDrop(i, to, row)) opts.current.onDrop(i, to, row);
         else restore();
       };
       const cancel = (e: PointerEvent) => {

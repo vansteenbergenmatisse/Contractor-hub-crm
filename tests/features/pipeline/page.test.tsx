@@ -120,9 +120,19 @@ describe("no component talks to the network", () => {
     expect(files.length).toBeGreaterThan(8);
   });
 
-  it.each(files.map((f) => [f.slice(root.length + 1), f]))("%s has no fetch, XHR, database or CRM call", (_name, file) => {
+  // The one exception: the real board's move asks this app's own route (which checks the session and
+  // PIPELINE_MOVES before HighLevel is reached). Nothing else in the feature fetches.
+  const MOVE_CLIENT = join("api", "post-move.ts");
+
+  it("the move client only calls this app's own move route", () => {
+    const src = readFileSync(join(root, MOVE_CLIENT), "utf8").replace(/\/\/.*$/gm, "");
+    expect(src.match(/\bfetch\s*\(/g)).toHaveLength(1);
+    expect(src).toContain('fetch("/api/pipeline/move"');
+  });
+
+  it.each(files.map((f) => [f.slice(root.length + 1), f]))("%s has no fetch, XHR, database or CRM call", (name, file) => {
     const src = readFileSync(file, "utf8").replace(/\/\/.*$/gm, "");
-    expect(src).not.toMatch(/\bfetch\s*\(/);
+    if (name !== MOVE_CLIENT) expect(src).not.toMatch(/\bfetch\s*\(/);
     expect(src).not.toMatch(/XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
     expect(src).not.toMatch(/getPrisma|@\/features\/highlevel/);
   });

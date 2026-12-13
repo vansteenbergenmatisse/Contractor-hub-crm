@@ -26,7 +26,8 @@ function isPreview(value: unknown): value is DeviceSignInPreview {
   return typeof v === "object" && v !== null && typeof v.person === "string" && (v.business === null || typeof v.business === "string");
 }
 
-export function SignInCode({ startOpen = false }: { startOpen?: boolean }) {
+// `focus`: put the cursor in the field on open; by default only when it was opened by a tap.
+export function SignInCode({ startOpen = false, focus }: { startOpen?: boolean; focus?: boolean }) {
   const router = useRouter();
   const id = useId();
   const [open, setOpen] = useState(startOpen);
@@ -127,7 +128,7 @@ export function SignInCode({ startOpen = false }: { startOpen?: boolean }) {
         spellCheck={false}
         placeholder="XXXX-XXXX"
         maxLength={16}
-        autoFocus={!startOpen}
+        autoFocus={focus ?? !startOpen}
         value={value}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-err` : undefined}

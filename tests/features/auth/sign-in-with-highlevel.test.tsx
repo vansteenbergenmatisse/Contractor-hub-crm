@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { HIGHLEVEL_APP_HOME, highLevelSignInUrl, parseMenuUrlTemplate, resolveHighLevelSignIn } from "@/features/auth";
 import { SignInForm } from "../../../src/features/auth/components/SignInForm";
 import { frameHeaders, FRAME_DENIED_PATHS } from "@/shared/config/frame-headers";
@@ -69,6 +69,9 @@ describe("the sign-in page with HighLevel", () => {
     const link = screen.getByRole("link", { name: "Sign in with HighLevel" });
     expect(link.getAttribute("href")).toBe("https://app.example-hl.test/");
     expect(link.className).toContain("is-fill");
+    // Email and password sit behind "Use a password instead" (user request 2026-12-12).
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Use a password instead" }));
     expect(screen.getByRole("button", { name: "Sign in" }).className).toContain("is-plain");
     expect(screen.getByText(/then tap CRM in the left menu/)).toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toBeInTheDocument();
