@@ -17,6 +17,9 @@ const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 // Proposal, not a measured number: stage writes per tenant per minute.
 export const OPPORTUNITY_MOVES_PER_MINUTE = 60;
 const MOVE_WINDOW_MS = 60_000;
+// One move per deal at a time. Longer than the three calls of one move (10 s timeout each). Given back
+// after a clear answer; kept after an unsure write, so a replay cannot write the stage twice.
+export const OPPORTUNITY_MOVE_CLAIM_MS = 45_000;
 // HighLevel answered and did not apply the write. Anything else may have applied it.
 const CLEAR_REFUSALS = new Set([400, 401, 403, 404, 409, 422, 429]);
 const NOT_THIS_TENANTS = new Set([400, 403, 404, 422]);
@@ -37,7 +40,11 @@ export type OpportunityMoveRequests = {
 };
 export type OpportunityMoveDeps = {
   readLocationId: (tenantId: string) => Promise<string | null>;
+  // For the reads: a 401 may refresh the token and repeat the call.
   withToken: (tenantId: string, call: (accessToken: string) => Promise<Response>) => Promise<Response>;
+  // For the write: the token is used once, never repeated after a 401 (a repeated PUT could fire the
+  // workflows twice). A 401 counts as a clear refusal.
+  withTokenOnce: (tenantId: string, call: (accessToken: string) => Promise<Response>) => Promise<Response>;
   requests: OpportunityMoveRequests;
 };
 
@@ -155,7 +162,7 @@ export async function moveOpportunityStage(deps: OpportunityMoveDeps, tenantId: 
 
   let response: Response;
   try {
-    response = await deps.withToken(tenantId, (token) =>
+    response = await deps.withTokenOnce(tenantId, (token) =>
       deps.requests.updateStage(token, input.opportunityId, { pipelineId: input.pipelineId, pipelineStageId: input.toStageId }),
     );
   } catch (error) {
@@ -185,40 +192,66 @@ export async function moveOpportunityStage(deps: OpportunityMoveDeps, tenantId: 
 }
 
 export type OpportunityMoveRateLimit = (key: string, limit: number, windowMs: number, now: Date) => Promise<boolean>;
+export type OpportunityMoveClaimRelease = (key: string) => Promise<void>;
+type FlagEnv = Record<string, string | undefined>;
 
-// The limiter runs first, before env, token or HighLevel, and fails closed.
-export function createOpportunityMoverFrom(getDeps: () => OpportunityMoveDeps, hit: OpportunityMoveRateLimit) {
+// Defence in depth: the route already refuses outside live mode, and this refuses again, before any
+// limiter, token or HighLevel call. Only exactly "live" (PIPELINE_MOVES) writes. Then the tenant's
+// limiter, then a claim on the deal so two moves of the same deal (two tabs, two people, a replay)
+// never both write. All three fail closed.
+export function createOpportunityMoverFrom(
+  getDeps: () => OpportunityMoveDeps,
+  hit: OpportunityMoveRateLimit,
+  release: OpportunityMoveClaimRelease,
+  env: FlagEnv = process.env,
+) {
   return async (tenantId: string, input: OpportunityMoveInput): Promise<OpportunityMoveOutcome> => {
-    let allowed: boolean;
+    if (env.PIPELINE_MOVES !== "live") {
+      console.error("HighLevel opportunity move failed: step=off");
+      return "unavailable";
+    }
+    const now = new Date();
+    const claim = `highlevel-opportunity-move-deal:${tenantId}:${input.opportunityId}`;
     try {
-      allowed = await hit(`highlevel-opportunity-move:${tenantId}`, OPPORTUNITY_MOVES_PER_MINUTE, MOVE_WINDOW_MS, new Date());
+      if (!(await hit(`highlevel-opportunity-move:${tenantId}`, OPPORTUNITY_MOVES_PER_MINUTE, MOVE_WINDOW_MS, now))) {
+        console.error("HighLevel opportunity move failed: step=throttled");
+        return "busy";
+      }
+      if (!(await hit(claim, 1, OPPORTUNITY_MOVE_CLAIM_MS, now))) {
+        console.error("HighLevel opportunity move failed: step=claimed");
+        return "busy";
+      }
     } catch {
       console.error("HighLevel opportunity move failed: step=limiter");
       return "unavailable";
     }
-    if (!allowed) {
-      console.error("HighLevel opportunity move failed: step=throttled");
-      return "busy";
-    }
-    let deps: OpportunityMoveDeps;
+    let outcome: OpportunityMoveOutcome = "unavailable";
     try {
-      deps = getDeps();
-    } catch {
-      console.error("HighLevel opportunity move failed: step=env");
-      return "unavailable";
+      let deps: OpportunityMoveDeps;
+      try {
+        deps = getDeps();
+      } catch {
+        console.error("HighLevel opportunity move failed: step=env");
+        return "unavailable";
+      }
+      outcome = await moveOpportunityStage(deps, tenantId, input);
+      return outcome;
+    } finally {
+      // An unsure write keeps the claim until it runs out.
+      if (outcome !== "unsure") await release(claim).catch(() => console.error("HighLevel opportunity move failed: step=release"));
     }
-    return moveOpportunityStage(deps, tenantId, input);
   };
 }
 
 // The tenant's own location token only (the refreshing path). Env is read per call.
-export function createTenantOpportunityMover(hit: OpportunityMoveRateLimit) {
+export function createTenantOpportunityMover(hit: OpportunityMoveRateLimit, release: OpportunityMoveClaimRelease) {
   return createOpportunityMoverFrom(() => {
     const env = parseEnv("highlevel");
     return {
       readLocationId: async (tenantId) => (await readLocationState(tenantId, env.TOKEN_ENCRYPTION_KEY))?.locationId ?? null,
       withToken: (tenantId, call) => getTokenService().withLocationToken(tenantId, call),
+      withTokenOnce: async (tenantId, call) => call(await getTokenService().getLocationToken(tenantId)),
       requests: createOpportunityMoveRequests(env.GHL_API_BASE_URL),
     };
-  }, hit);
+  }, hit, release);
 }

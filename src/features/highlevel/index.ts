@@ -247,10 +247,12 @@ export {
 } from "./api/contact-create";
 export {
   OPPORTUNITY_MOVES_PER_MINUTE,
+  OPPORTUNITY_MOVE_CLAIM_MS,
   createOpportunityMoveRequests,
   createOpportunityMoverFrom,
   createTenantOpportunityMover,
   moveOpportunityStage,
+  type OpportunityMoveClaimRelease,
   type OpportunityMoveDeps,
   type OpportunityMoveInput,
   type OpportunityMoveOutcome,

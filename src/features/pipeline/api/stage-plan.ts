@@ -14,7 +14,8 @@ export type LiveStagePlan = {
   wait: number | null;
   // Column of Lost for the trash button, or null when the trash is not shown.
   lost: number | null;
-  // Column the reason "Ask again later" moves to, or null when there is none.
+  // Column the reason "Ask again later" moves to (its own column when it is in Check Back Later
+  // already), or null when the pipeline has none.
   later: number | null;
 };
 
@@ -37,7 +38,10 @@ export function liveStagePlans(names: readonly string[]): LiveStagePlan[] {
   const columnOf = (stage: number) => known.indexOf(stage);
   const cbl = columnOf(CHECK_BACK_LATER);
   const lost = columnOf(LOST);
-  const parked = (c: number) => c === cbl || c === lost;
+  // Every column with that name counts, also when a pipeline has two of them.
+  const isCbl = (c: number) => known[c] === CHECK_BACK_LATER;
+  const isLost = (c: number) => known[c] === LOST;
+  const parked = (c: number) => isCbl(c) || isLost(c);
   const nextAfter = (c: number) => {
     for (let n = c + 1; n < names.length; n += 1) if (!parked(n)) return n;
     return -1;
@@ -57,12 +61,12 @@ export function liveStagePlans(names: readonly string[]): LiveStagePlan[] {
         if (next >= 0) main = { label: NEXT_STAGE_LABEL, to: next };
       }
     }
-    const isParked = parked(c);
     return {
       main,
-      wait: cbl >= 0 && !isParked && main?.to !== cbl ? cbl : null,
-      lost: lost >= 0 && c !== lost ? lost : null,
-      later: cbl >= 0 && c !== cbl ? cbl : null,
+      wait: cbl >= 0 && !parked(c) && !(main && isCbl(main.to)) ? cbl : null,
+      lost: lost >= 0 && !isLost(c) ? lost : null,
+      // A card already in Check Back Later stays where it is (no move, no error).
+      later: isCbl(c) ? c : cbl >= 0 ? cbl : null,
     };
   });
 }

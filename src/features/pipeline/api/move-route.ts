@@ -13,7 +13,7 @@ const FIELDS = ["opportunityId", "pipelineId", "fromStageId", "toStageId"] as co
 // Proposal, not a measured number.
 export const MOVES_PER_MINUTE_PER_USER = 30;
 
-type MoveUser = { id: string; role: "owner" | "office" | "admin"; tenantId: string | null; viewing?: boolean };
+type MoveUser = { id: string; role: "owner" | "office" | "admin"; tenantId: string | null; viewing?: boolean; agency?: boolean };
 export type PipelineMoveDeps = {
   appOrigin: string;
   currentUser: (request: Request) => Promise<MoveUser | null>;
@@ -58,22 +58,53 @@ async function readInput(request: Request): Promise<StageMoveInput | null> {
   return input.fromStageId === input.toStageId ? null : input;
 }
 
+// One line per answer, ids only: never a name, a token or a body. Refusals are logged too.
+function audit(outcome: string, user: MoveUser | null, input: StageMoveInput | null = null): void {
+  console.info(JSON.stringify({
+    audit: "pipeline-move",
+    outcome,
+    tenantId: user?.tenantId ?? null,
+    userId: user?.id ?? null,
+    agency: !!user?.agency,
+    ...(input ? { opportunityId: input.opportunityId, pipelineId: input.pipelineId, fromStageId: input.fromStageId, toStageId: input.toStageId } : {}),
+  }));
+}
+
 export async function handlePipelineMove(request: Request, deps: PipelineMoveDeps): Promise<Response> {
-  if (request.headers.get("origin") !== deps.appOrigin) return reply(403, { error: "forbidden" });
+  // A missing Origin, "null" or another site never reaches the session lookup.
+  if (request.headers.get("origin") !== deps.appOrigin) {
+    audit("bad_origin", null);
+    return reply(403, { error: "forbidden" });
+  }
   const user = await deps.currentUser(request);
-  if (!user) return reply(401, { error: "unauthorized" });
-  if (user.viewing || (user.role !== "owner" && user.role !== "office") || !user.tenantId) return reply(403, { error: "forbidden" });
+  if (!user) {
+    audit("unauthorized", null);
+    return reply(401, { error: "unauthorized" });
+  }
+  if (user.viewing || (user.role !== "owner" && user.role !== "office") || !user.tenantId) {
+    audit("forbidden", user);
+    return reply(403, { error: "forbidden" });
+  }
   const tenantId = user.tenantId;
-  if (deps.mode() !== "live") return reply(404, { error: "test_mode" });
+  if (deps.mode() !== "live") {
+    audit("test_mode", user);
+    return reply(404, { error: "test_mode" });
+  }
   let allowed = false;
   try {
     allowed = await deps.hit(`pipeline-move-user:${user.id}`, MOVES_PER_MINUTE_PER_USER, MINUTE_MS, deps.now());
   } catch {
     console.error("Pipeline move failed: step=limiter");
   }
-  if (!allowed) return reply(429, { error: "too_many" });
+  if (!allowed) {
+    audit("too_many", user);
+    return reply(429, { error: "too_many" });
+  }
   const input = await readInput(request);
-  if (!input) return reply(400, { error: "invalid" });
+  if (!input) {
+    audit("invalid", user);
+    return reply(400, { error: "invalid" });
+  }
   let outcome: StageMoveOutcome;
   try {
     outcome = await deps.move(tenantId, input);
@@ -81,8 +112,7 @@ export async function handlePipelineMove(request: Request, deps: PipelineMoveDep
     console.error("Pipeline move failed: step=move");
     outcome = "unsure";
   }
+  audit(outcome, user, input);
   if (outcome === "busy") return reply(429, { error: "too_many" });
-  // Ids and counts only in the audit line, never a name.
-  console.info(JSON.stringify({ audit: "pipeline-move", tenantId, userId: user.id, outcome }));
   return reply(200, { status: outcome });
 }

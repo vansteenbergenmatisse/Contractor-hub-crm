@@ -27,6 +27,7 @@ function deps(over: Partial<OpportunityMoveRequests> = {}, location: string | nu
   const d: OpportunityMoveDeps = {
     readLocationId: vi.fn(async () => location),
     withToken: vi.fn(async (_tenant: string, call: (token: string) => Promise<Response>) => call("tok")),
+    withTokenOnce: vi.fn(async (_tenant: string, call: (token: string) => Promise<Response>) => call("tok")),
     requests,
   };
   return { d, requests };
@@ -70,6 +71,8 @@ describe("moveOpportunityStage", () => {
     expect(requests.updateStage).toHaveBeenCalledTimes(1);
     expect(requests.updateStage).toHaveBeenCalledWith("tok", "o1", { pipelineId: "p1", pipelineStageId: "s2" });
     expect(d.withToken).toHaveBeenCalledWith("t1", expect.any(Function));
+    // The write uses the token once: no automatic refresh-and-repeat after a 401.
+    expect(d.withTokenOnce).toHaveBeenCalledTimes(1);
   });
 
   it("writes nothing for a tenant without a location", async () => {
@@ -144,6 +147,7 @@ describe("moveOpportunityStage", () => {
     const d: OpportunityMoveDeps = {
       readLocationId: async () => "loc-a",
       withToken: async (_t, call) => call("tok"),
+      withTokenOnce: async (_t, call) => call("tok"),
       requests: createOpportunityMoveRequests("https://hl.example.test", fetch),
     };
     expect(await moveOpportunityStage(d, "t1", input)).toBe("unsure");
@@ -171,24 +175,93 @@ describe("moveOpportunityStage", () => {
   });
 });
 
+// An in-memory stand-in for the shared fixed-window counter (auth's hitRateLimit / clearRateLimit).
+function counter() {
+  const counts = new Map<string, number>();
+  const hit = vi.fn(async (key: string, limit: number) => {
+    const n = (counts.get(key) ?? 0) + 1;
+    counts.set(key, n);
+    return n <= limit;
+  });
+  const clear = vi.fn(async (key: string) => {
+    counts.delete(key);
+  });
+  return { hit, clear };
+}
+const LIVE = { PIPELINE_MOVES: "live" };
+
 describe("createOpportunityMoverFrom", () => {
   it("counts every move against the tenant before anything else and fails closed", async () => {
     const { d, requests } = deps();
-    const hit = vi.fn(async () => true);
-    const move = createOpportunityMoverFrom(() => d, hit);
+    const { hit, clear } = counter();
+    const move = createOpportunityMoverFrom(() => d, hit, clear, LIVE);
     expect(await move("t1", input)).toBe("moved");
     expect(hit).toHaveBeenCalledWith("highlevel-opportunity-move:t1", OPPORTUNITY_MOVES_PER_MINUTE, 60_000, expect.any(Date));
 
-    const blocked = createOpportunityMoverFrom(() => d, vi.fn(async () => false));
+    const blocked = createOpportunityMoverFrom(() => d, vi.fn(async () => false), clear, LIVE);
     expect(await blocked("t1", input)).toBe("busy");
     const broken = createOpportunityMoverFrom(() => d, vi.fn(async () => {
       throw new Error("db");
-    }));
+    }), clear, LIVE);
     expect(await broken("t1", input)).toBe("unavailable");
     const noEnv = createOpportunityMoverFrom(() => {
       throw new Error("env");
-    }, vi.fn(async () => true));
+    }, counter().hit, clear, LIVE);
     expect(await noEnv("t1", input)).toBe("unavailable");
     expect(requests.updateStage).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{}, { PIPELINE_MOVES: "" }, { PIPELINE_MOVES: "LIVE" }, { PIPELINE_MOVES: "test" }])("refuses to write outside live mode (%j), before any call", async (env) => {
+    const { d, requests } = deps();
+    const { hit, clear } = counter();
+    const move = createOpportunityMoverFrom(() => d, hit, clear, env);
+    expect(await move("t1", input)).toBe("unavailable");
+    expect(hit).not.toHaveBeenCalled();
+    expect(requests.opportunity).not.toHaveBeenCalled();
+    expect(requests.updateStage).not.toHaveBeenCalled();
+  });
+
+  it("lets only one move of the same deal run at a time: two parallel calls write once", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const { d, requests } = deps({
+      opportunity: vi.fn(async () => {
+        await gate;
+        return json({ opportunity: opp() });
+      }),
+    });
+    const { hit, clear } = counter();
+    const move = createOpportunityMoverFrom(() => d, hit, clear, LIVE);
+    const first = move("t1", input);
+    const second = move("t1", input);
+    expect(await second).toBe("busy");
+    release();
+    expect(await first).toBe("moved");
+    expect(requests.updateStage).toHaveBeenCalledTimes(1);
+    expect(hit).toHaveBeenCalledWith("highlevel-opportunity-move-deal:t1:o1", 1, expect.any(Number), expect.any(Date));
+  });
+
+  it("frees the deal after a clear answer, so a quick Undo can follow, but keeps it after an unsure write", async () => {
+    const { d } = deps();
+    const { hit, clear } = counter();
+    const move = createOpportunityMoverFrom(() => d, hit, clear, LIVE);
+    expect(await move("t1", input)).toBe("moved");
+    expect(clear).toHaveBeenCalledWith("highlevel-opportunity-move-deal:t1:o1");
+    expect(await move("t1", input)).toBe("moved");
+
+    const unsure = deps({ updateStage: vi.fn(async () => json({}, 502)) });
+    const c = counter();
+    const shaky = createOpportunityMoverFrom(() => unsure.d, c.hit, c.clear, LIVE);
+    expect(await shaky("t1", input)).toBe("unsure");
+    expect(await shaky("t1", input)).toBe("busy");
+    expect(unsure.requests.updateStage).toHaveBeenCalledTimes(1);
+  });
+
+  it("a different deal of the same tenant is not blocked", async () => {
+    const { d } = deps({ opportunity: vi.fn(async (_t: string, id: string) => json({ opportunity: opp({ id }) })) });
+    const { hit, clear } = counter();
+    const move = createOpportunityMoverFrom(() => d, hit, clear, LIVE);
+    const results = await Promise.all([move("t1", input), move("t1", { ...input, opportunityId: "o2" })]);
+    expect(results).toEqual(["moved", "moved"]);
   });
 });

@@ -1,4 +1,4 @@
-import { getGuards, hitRateLimit } from "@/features/auth";
+import { clearRateLimit, getGuards, hitRateLimit } from "@/features/auth";
 import { createTenantOpportunityMover } from "@/features/highlevel";
 import { handlePipelineMove, pipelineMoveFailure, pipelineMovesMode } from "@/features/pipeline";
 import { parseEnv } from "@/shared/config";
@@ -16,7 +16,7 @@ export async function POST(request: Request): Promise<Response> {
       hit: hitRateLimit,
       now: () => new Date(),
       mode: () => pipelineMovesMode(),
-      move: (tenantId, input) => createTenantOpportunityMover(hitRateLimit)(tenantId, input),
+      move: (tenantId, input) => createTenantOpportunityMover(hitRateLimit, clearRateLimit)(tenantId, input),
     });
   } catch {
     return pipelineMoveFailure();

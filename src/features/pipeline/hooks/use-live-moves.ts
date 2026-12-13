@@ -27,11 +27,15 @@ export function useLiveMoves(columns: readonly LiveColumn[], pipelineId: string,
     latest.current = { board, state, columns };
   });
   const mode = setup?.mode ?? null;
+  // Kept in step synchronously, so two presses before the next render cannot send the same card twice
+  // or start the second from a stale column.
+  const inFlight = useRef(new Set<string>());
+  const placed = useRef(new Map<string, number>());
 
   const where = useCallback((id: string) => {
     for (const column of latest.current.board) {
       const found = column.cards.find((x) => x.card.id === id);
-      if (found) return { column: found.column, name: found.card.name, pending: found.pending };
+      if (found) return { column: placed.current.get(id) ?? found.column, name: found.card.name, pending: inFlight.current.has(id) };
     }
     return null;
   }, []);
@@ -40,15 +44,19 @@ export function useLiveMoves(columns: readonly LiveColumn[], pipelineId: string,
     (id: string, from: number, to: number, name: string, undone: boolean) => {
       const cols = latest.current.columns;
       say(undone ? `Undone. ${name} is back in ${cols[to].name}.` : `${name} moved to ${cols[to].name}.`);
+      placed.current.set(id, to);
       if (mode !== "live") {
         dispatch({ type: "settle", id });
         return;
       }
+      inFlight.current.add(id);
       void postStageMove({ opportunityId: id, pipelineId, fromStageId: cols[from].id, toStageId: cols[to].id }).then((answer) => {
+        inFlight.current.delete(id);
         if (answer === "moved") {
           dispatch({ type: "settle", id });
           return;
         }
+        if (placed.current.get(id) === to) placed.current.set(id, from);
         dispatch({ type: "fail", id, from, to, message: MOVE_PROBLEM[answer] });
         say(`${name} is back in ${cols[from].name}. ${MOVE_PROBLEM[answer]}`);
       });
@@ -71,7 +79,9 @@ export function useLiveMoves(columns: readonly LiveColumn[], pipelineId: string,
     const s = latest.current.state;
     if (!mode || !canUndoLive(s) || !s.last) return;
     const { id, from, to } = s.last;
-    const name = where(id)?.name ?? "";
+    const at = where(id);
+    if (!at || at.pending) return;
+    const name = at.name;
     dispatch({ type: "undo" });
     send(id, to, from, name, true);
   }, [mode, where, send]);
@@ -91,6 +101,7 @@ export function useLiveMoves(columns: readonly LiveColumn[], pipelineId: string,
           const plan = plans[at.column];
           const to = reason === "later" ? plan.later : plan.lost;
           if (to === null) dispatch({ type: "error", message: reason === "later" ? NO_LATER : NO_LOST });
+          // Already in Check Back Later: `move` does nothing.
           else move(id, to);
         },
       });

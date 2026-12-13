@@ -47,13 +47,15 @@ export function LivePipelineBoard({ result, moves = null }: { result: Ready; mov
   }, [b.stage]);
 
   const ids = useMemo(() => columns.flatMap((c) => c.cards.map((card) => card.id)), [columns]);
-  const columnOf = useCallback((i: number) => m.board.findIndex((c) => c.cards.some((x) => x.card.id === ids[i])), [m.board, ids]);
+  // The dragged card is named by the row id read when the drag started, never by its index.
+  const idOf = (row: string | null) => (row?.startsWith(ROW_PREFIX) ? row.slice(ROW_PREFIX.length) : "");
+  const columnOfId = (id: string) => m.board.findIndex((c) => c.cards.some((x) => x.card.id === id));
   // Computer: drag a card to a column with the mouse. Holding over a stage tab opens that tab.
   const over = useCardDrag(grid, ids.length, {
     stage: b.stage,
-    canDrag: (i) => m.canMove && !m.state.pending.includes(ids[i]),
-    canDrop: (i, to) => m.canMove && to !== columnOf(i),
-    onDrop: (i, to) => m.move(ids[i], to),
+    canDrag: (_i, row) => m.canMove && !!idOf(row) && !m.state.pending.includes(idOf(row)),
+    canDrop: (_i, to, row) => m.canMove && columnOfId(idOf(row)) >= 0 && to !== columnOfId(idOf(row)),
+    onDrop: (_i, to, row) => m.move(idOf(row), to),
     onView: (stage) => b.pick(stage),
     indexOfRow: (row) => (row?.startsWith(ROW_PREFIX) ? ids.indexOf(row.slice(ROW_PREFIX.length)) : -1),
     groupOf: chunkOfStage,

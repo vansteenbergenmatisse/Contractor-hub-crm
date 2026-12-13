@@ -4,10 +4,10 @@ import { MOVES_PER_MINUTE_PER_USER, handlePipelineMove, type PipelineMoveDeps } 
 // All values are fake.
 const ORIGIN = "https://app.example.test";
 const body = { opportunityId: "o1", pipelineId: "p1", fromStageId: "s1", toStageId: "s2" };
-const request = (payload: unknown = body, origin = ORIGIN) =>
+const request = (payload: unknown = body, origin: string | null = ORIGIN) =>
   new Request(`${ORIGIN}/api/pipeline/move`, {
     method: "POST",
-    headers: { origin, "content-type": "application/json" },
+    headers: { ...(origin === null ? {} : { origin }), "content-type": "application/json" },
     body: typeof payload === "string" ? payload : JSON.stringify(payload),
   });
 const owner = { id: "u1", role: "owner" as const, tenantId: "t1" };
@@ -26,10 +26,16 @@ function deps(over: Partial<PipelineMoveDeps> = {}): PipelineMoveDeps {
 const read = async (response: Response) => ({ status: response.status, json: await response.json() });
 
 let errorLog: ReturnType<typeof vi.spyOn>;
+let infoLog: { mock: { calls: unknown[][] }; mockRestore: () => void };
 beforeEach(() => {
   errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+  infoLog = vi.spyOn(console, "info").mockImplementation(() => {});
 });
-afterEach(() => errorLog.mockRestore());
+afterEach(() => {
+  errorLog.mockRestore();
+  infoLog.mockRestore();
+});
+const audits = (): Record<string, unknown>[] => infoLog.mock.calls.map((call: unknown[]) => JSON.parse(String(call[0])) as Record<string, unknown>).filter((line: Record<string, unknown>) => line.audit === "pipeline-move");
 
 describe("handlePipelineMove", () => {
   it("moves with the session's tenant, never one from the body", async () => {
@@ -41,10 +47,11 @@ describe("handlePipelineMove", () => {
     expect(d.move).toHaveBeenCalledWith("t1", body);
   });
 
-  it("refuses another site", async () => {
+  it.each([["another site", "https://evil.example.test"], ["no Origin", null], ["Origin null", "null"]])("refuses %s", async (_label, origin) => {
     const d = deps();
-    expect((await handlePipelineMove(request(body, "https://evil.example.test"), d)).status).toBe(403);
+    expect((await handlePipelineMove(request(body, origin), d)).status).toBe(403);
     expect(d.move).not.toHaveBeenCalled();
+    expect(d.currentUser).not.toHaveBeenCalled();
   });
 
   it("refuses a signed-out user, an admin, and an admin in View as client", async () => {
@@ -92,6 +99,9 @@ describe("handlePipelineMove", () => {
     ["a long id", { ...body, pipelineId: "p".repeat(200) }],
     ["the same stage", { ...body, toStageId: "s1" }],
     ["an extra field", { ...body, status: "lost" }],
+    ["an extra field in place of one", { opportunityId: "o1", pipelineId: "p1", fromStageId: "s1", locationId: "l1" }],
+    ["a path in the deal id", { ...body, opportunityId: "../o1" }],
+    ["a path in a stage id", { ...body, toStageId: "s2/../x" }],
   ])("refuses %s", async (_label, payload) => {
     const d = deps();
     expect((await handlePipelineMove(request(payload), d)).status).toBe(400);
@@ -103,6 +113,18 @@ describe("handlePipelineMove", () => {
       expect(await read(await handlePipelineMove(request(), deps({ move: vi.fn(async () => outcome) })))).toEqual({ status: 200, json: { status: outcome } });
     }
     expect((await handlePipelineMove(request(), deps({ move: vi.fn(async () => "busy" as const) }))).status).toBe(429);
+  });
+
+  it("audits every answer with ids only: moves, and refusals in test mode, for a viewer and at the limit", async () => {
+    await handlePipelineMove(request(), deps({ currentUser: vi.fn(async () => ({ ...owner, agency: true })) }));
+    await handlePipelineMove(request(), deps({ mode: () => "test" }));
+    await handlePipelineMove(request(), deps({ currentUser: vi.fn(async () => ({ ...owner, viewing: true })) }));
+    await handlePipelineMove(request(), deps({ hit: vi.fn(async () => false) }));
+    const lines = audits();
+    expect(lines[0]).toEqual({ audit: "pipeline-move", outcome: "moved", tenantId: "t1", userId: "u1", agency: true, opportunityId: "o1", pipelineId: "p1", fromStageId: "s1", toStageId: "s2" });
+    expect(lines.slice(1).map((line) => line.outcome)).toEqual(["test_mode", "forbidden", "too_many"]);
+    expect(lines[1]).toMatchObject({ tenantId: "t1", userId: "u1", agency: false });
+    expect(JSON.stringify(lines)).not.toMatch(/Bearer|token|name/i);
   });
 
   it("a thrown move is unsure, never a plain failure (it may have reached HighLevel)", async () => {

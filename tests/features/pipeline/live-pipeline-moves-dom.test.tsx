@@ -117,6 +117,18 @@ describe("test mode", () => {
     expect(screen.getByRole("button", { name: /^Stage 11/ })).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("'Ask again later' on a card already in Check Back Later does nothing and shows no error", async () => {
+    const user = userEvent.setup();
+    page({ mode: "test" });
+    await user.click(within(article("Pat Test")!).getByRole("button", { name: "Wait" }));
+    said.mockClear();
+    await user.click(screen.getByRole("button", { name: "Show" }));
+    await user.click(within(article("Pat Test")!).getByRole("button", { name: "Move Pat Test to Lost" }));
+    act(() => shell.askReason.mock.calls[0][0].onPick("later"));
+    expect(said).not.toHaveBeenCalledWith(expect.stringContaining("moved"));
+    expect(screen.getByRole("alert", { hidden: true })).toHaveTextContent("");
+  });
+
   it("'Ask again later' in the reason sheet moves to Check Back Later", async () => {
     const user = userEvent.setup();
     page({ mode: "test" });
@@ -195,6 +207,43 @@ describe("live mode", () => {
     expect(within(article("Pat Test")!).getByRole("button", { name: "Visit done" })).toBeDisabled();
     await act(async () => finish(new Response(JSON.stringify({ status: "moved" }), { status: 200 })));
     await waitFor(() => expect(within(article("Pat Test")!).getByRole("button", { name: "Visit done" })).toBeEnabled());
+  });
+
+  it("two presses before the next render send the move once", async () => {
+    fetchMock.mockImplementation(() => new Promise<Response>(() => {}));
+    page({ mode: "live" });
+    const button = within(article("Pat Test")!).getByRole("button", { name: "Book visit" });
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(article("Pat Test")).toHaveClass("is-s2");
+  });
+
+  it("a drag moves the card it started on, even when another card's failed move reorders the board mid-drag", async () => {
+    let finish: (r: Response) => void = () => {};
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    fetchMock.mockImplementation(() => answer({ status: "moved" }));
+    const user = userEvent.setup();
+    page({ mode: "live" });
+    // Pat's move is on the way: Sam is now the first card of the board.
+    await user.click(within(article("Pat Test")!).getByRole("button", { name: "Book visit" }));
+    document.querySelectorAll<HTMLElement>(".fd-kh").forEach((h, n) => {
+      h.getBoundingClientRect = () => rect(n * 200, (n + 1) * 200);
+    });
+    document.querySelector<HTMLElement>(".fd-kg")!.getBoundingClientRect = () => rect(0, 1000);
+    const mouse = { pointerType: "mouse", button: 0, pointerId: 1 };
+    act(() => { fireEvent.pointerDown(article("Sam Fake")!.querySelector(".fd-kn")!, { ...mouse, clientX: 50, clientY: 100 }); });
+    act(() => { fireEvent.pointerMove(window, { ...mouse, clientX: 650, clientY: 100 }); });
+    // Pat's move fails mid-drag: Pat comes back first in New Lead.
+    await act(async () => finish(new Response(JSON.stringify({ status: "refused" }), { status: 200 })));
+    await waitFor(() => expect(article("Pat Test")).toHaveClass("is-s0"));
+    act(() => { fireEvent.pointerUp(window, { ...mouse, clientX: 650, clientY: 100 }); });
+    expect(article("Sam Fake")).toHaveClass("is-s3");
+    expect(article("Pat Test")).toHaveClass("is-s0");
+    expect(JSON.parse((fetchMock.mock.calls[1] as [string, RequestInit])[1].body as string)).toMatchObject({ opportunityId: "o2", toStageId: "s3" });
+    await new Promise((resolve) => setTimeout(resolve, 80));
   });
 
   it.each([

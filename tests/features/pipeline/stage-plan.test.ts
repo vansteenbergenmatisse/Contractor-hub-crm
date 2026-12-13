@@ -49,9 +49,17 @@ describe("liveStagePlans on the known pipeline", () => {
     expect(plans.map((p) => p.lost)).toEqual([10, 10, 10, 10, 10, 10, 10, 10, 10, 10, null]);
   });
 
-  it("maps 'Ask again later' to Check Back Later, except for a card already there", () => {
+  it("maps 'Ask again later' to Check Back Later; a card already there stays in its own column", () => {
     expect(plans[0].later).toBe(9);
-    expect(plans[9].later).toBeNull();
+    expect(plans[9].later).toBe(9);
+    expect(plans[10].later).toBe(9);
+  });
+
+  it("treats every Lost or Check Back Later column as parked when a name is used twice", () => {
+    const p = liveStagePlans(["New Lead", "Lost", "Check Back Later", "Lost", "check back later"]);
+    expect(p[3]).toEqual({ main: { label: "Reopen", to: 0 }, wait: null, lost: null, later: 2 });
+    expect(p[4]).toEqual({ main: { label: "Reopen", to: 0 }, wait: null, lost: 1, later: 4 });
+    expect(p[0]).toEqual({ main: null, wait: 2, lost: 1, later: 2 });
   });
 
   it("follows the tenant's order, not the design's, when stages are reordered or missing", () => {

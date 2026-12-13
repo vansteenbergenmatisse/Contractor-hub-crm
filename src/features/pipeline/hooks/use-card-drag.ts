@@ -13,9 +13,11 @@ const GROUP_HOVER_MS = 500;
 export type CardDragOptions = {
   // The stage in view when a drag starts; Escape brings it back.
   stage: number;
-  canDrag: (i: number) => boolean;
-  canDrop: (i: number, to: number) => boolean;
-  onDrop: (i: number, to: number) => void;
+  // `row` is the card's data-row-id read when the drag started. The real board uses it, not `i`: its
+  // card order can change during a drag (a failed move or an Undo), and `i` would then name another card.
+  canDrag: (i: number, row: string | null) => boolean;
+  canDrop: (i: number, to: number, row: string | null) => boolean;
+  onDrop: (i: number, to: number, row: string | null) => void;
   // Show this stage (and so its group).
   onView: (stage: number) => void;
   // The real board: its cards' row ids are not indexes and its tabs are groups of five columns.
@@ -107,7 +109,7 @@ export function useCardDrag(grid: RefObject<HTMLElement | null>, count: number, 
       const el = target.closest<HTMLElement>(".fd-kc");
       const row = el?.getAttribute("data-row-id") ?? null;
       const i = opts.current.indexOfRow ? opts.current.indexOfRow(row) : cardIndexOfRow(row, count);
-      if (!el || i < 0 || !opts.current.canDrag(i)) return;
+      if (!el || i < 0 || !opts.current.canDrag(i, row)) return;
       stopDrag?.();
       const { clientX: x0, clientY: y0, pointerId: id } = event;
       const startStage = opts.current.stage;
@@ -148,7 +150,7 @@ export function useCardDrag(grid: RefObject<HTMLElement | null>, count: number, 
         }
         ghost.style.transform = `translate(${dx}px, ${dy}px)`;
         const stage = stageUnder(root, e.clientX, e.clientY);
-        setOver(stage >= 0 && opts.current.canDrop(i, stage) ? stage : -1);
+        setOver(stage >= 0 && opts.current.canDrop(i, stage, row) ? stage : -1);
         const g = groupUnder(root, e.clientX, e.clientY);
         if (g === hover) return;
         hover = g;
@@ -168,7 +170,7 @@ export function useCardDrag(grid: RefObject<HTMLElement | null>, count: number, 
         if (cancelled) return;
         const to = stageUnder(root, e.clientX, e.clientY);
         reset();
-        if (to >= 0 && opts.current.canDrop(i, to)) opts.current.onDrop(i, to);
+        if (to >= 0 && opts.current.canDrop(i, to, row)) opts.current.onDrop(i, to, row);
         else restore();
       };
       const cancel = (e: PointerEvent) => {
