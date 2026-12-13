@@ -10,7 +10,18 @@ export { LivePipelinePage } from "./components/LivePipelinePage";
 export { LivePipelineSkeleton } from "./components/LivePipelineSkeleton";
 export { loadPipeline } from "./api/load-pipeline";
 export { boardChunks, chunkLabel, chunkOfStage, chunkSpan, liveSearchRows } from "./api/live-board";
-export type { LiveCard, LiveColumn, PipelineBoardAnswer, PipelineBoardReader, PipelineChoice, PipelineResult } from "./types";
+export type { LiveCard, LiveColumn, PipelineBoardAnswer, PipelineBoardReader, PipelineChoice, PipelineResult, StageMoveInput, StageMoveOutcome } from "./types";
+
+// Moving a card on the real board (PIPELINE_MOVES: "live" writes to HighLevel, anything else is test mode).
+export { pipelineMovesMode, initialLiveMoves, liveMovesReducer, liveBoardColumns, canUndoLive } from "./api/live-moves";
+export type { LiveMovesState, LiveMovesAction, LiveBoardCard, LiveBoardColumn, PipelineMovesMode } from "./api/live-moves";
+export { knownStageOf, liveStageOptions, liveStagePlans, normaliseStageName } from "./api/stage-plan";
+export type { LiveStagePlan } from "./api/stage-plan";
+export { MOVES_PER_MINUTE_PER_USER, handlePipelineMove, pipelineMoveFailure } from "./api/move-route";
+export type { PipelineMoveDeps } from "./api/move-route";
+export { MOVE_PROBLEM } from "./api/post-move";
+export type { MoveAnswer } from "./api/post-move";
+export type { LiveMovesSetup } from "./hooks/use-live-moves";
 
 // Rows the global search can find (sample cards, Phase 2).
 export const searchRows: SearchRow[] = buildSearchRows(MOCK_CARDS);

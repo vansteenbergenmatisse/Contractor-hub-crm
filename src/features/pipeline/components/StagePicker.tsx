@@ -3,13 +3,14 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { useDialog } from "@/features/app-shell";
-import { stageOptions } from "../api/stage-move";
+import { stageOptions, type StageOption } from "../api/stage-move";
 
 // The sheet that moves a card to a stage the owner chooses. It is not in the design: it uses the
 // classes of the design's reason sheet, so it looks and behaves like it (focus stays inside, Escape
 // is Cancel, focus goes back on close, and on a phone it is a bottom sheet that scrolls). Stages only
-// a send can reach are drawn disabled with the button to use instead.
-export function StagePicker({ name, stage, onPick, onClose }: { name: string; stage: number; onPick: (to: number) => void; onClose: () => void }) {
+// a send can reach are drawn disabled with the button to use instead. The real board passes its own
+// `options` (the tenant's stages).
+export function StagePicker({ name, stage, options, onPick, onClose }: { name: string; stage: number; options?: readonly StageOption[]; onPick: (to: number) => void; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const title = useId();
@@ -47,7 +48,7 @@ export function StagePicker({ name, stage, onPick, onClose }: { name: string; st
         <h3 className="fd-cft" id={title}>{`Move ${name} to`}</h3>
         <p className="fd-cfp">Pick a stage.</p>
         <div ref={list} className="fd-cfa" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }} onKeyDown={onArrows}>
-          {stageOptions(stage).map((st) => (
+          {(options ?? stageOptions(stage)).map((st) => (
             <button
               key={st.index}
               type="button"

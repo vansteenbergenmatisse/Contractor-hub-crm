@@ -4,6 +4,7 @@ import { encodeSignInHint, maskEmailHint, SIGN_IN_HINT_COOKIE, SIGN_IN_HINT_MAX_
 import type { EmailSender } from "./email-sender";
 import { embedLoginPlugin, type EmbedLoginOptions } from "./embed-login";
 import { deviceSignInPlugin } from "./device-sign-in";
+import { signInOtpPlugin, type SignInOtpOptions } from "./sign-in-otp";
 import { normalizeEmail } from "./invite-check";
 import { SET_PASSWORD_LINK_HOURS, setPasswordEmail } from "./set-password-email";
 import { isRole, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, type Role } from "../types";
@@ -40,12 +41,14 @@ export type CreateAuthOptions = {
   // The way back after a long session ends (api/sign-in-hint.ts): the personal-link slug of a tenant,
   // or null. Left out, no hint cookie is written.
   signInHint?: { slugForTenant: (tenantId: string) => Promise<string | null> };
+  // "Sign in with a code" by email or text (api/sign-in-otp.ts). Left out, those endpoints do not exist.
+  signInOtp?: SignInOtpOptions;
 };
 
 // Where a session is created for a person: password sign-in, the device sign-in (full-screen handoff
 // from HighLevel, or pairing) and /embed-login inside HighLevel's frame, so someone who only ever uses
 // the CRM inside HighLevel also gets the hint.
-const HINT_PATHS = new Set(["/sign-in/email", "/device-sign-in", "/device-sign-in-code", "/embed-login"]);
+const HINT_PATHS = new Set(["/sign-in/email", "/device-sign-in", "/device-sign-in-code", "/sign-in-otp/verify", "/embed-login"]);
 // /embed-login answers inside HighLevel's cross-site frame, where a SameSite=Lax cookie is dropped by
 // the browser: that one is SameSite=None; Secure (it still grants nothing).
 const FRAMED_HINT_PATHS = new Set(["/embed-login"]);
@@ -95,6 +98,7 @@ export function createAuth(options: CreateAuthOptions) {
         ? [embedLoginPlugin({ handoff: options.deviceSignIn === true, ...options.embedLogin, appOrigin: new URL(options.baseURL).origin })]
         : []),
       ...(options.deviceSignIn ? [deviceSignInPlugin({ appOrigin: new URL(options.baseURL).origin, isTenantBlocked: options.isTenantBlocked, describeTenant: options.tenantName, bindAgencySession: options.embedLogin?.bindAgencySession })] : []),
+      ...(options.signInOtp ? [signInOtpPlugin({ ...options.signInOtp, appOrigin: new URL(options.baseURL).origin, isTenantBlocked: options.isTenantBlocked })] : []),
     ],
     emailAndPassword: {
       enabled: true,

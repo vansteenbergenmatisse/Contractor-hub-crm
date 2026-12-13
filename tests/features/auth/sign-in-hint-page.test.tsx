@@ -45,8 +45,8 @@ describe("/sign-in with the hint", () => {
     expect(html).toContain("Forgot that password? Reset it on the HighLevel login screen.");
     expect(html).not.toContain("Your sign-in has ended");
     expect(html).not.toContain("john");
-    // The CRM's own password form stays, below the HighLevel way in.
-    expect(html.indexOf("Sign in with HighLevel")).toBeLessThan(html.indexOf('name="password"'));
+    // The CRM's own password form stays, behind a link below the HighLevel way in (user request 2026-12-12).
+    expect(html.indexOf("Sign in with HighLevel")).toBeLessThan(html.indexOf("Use a password instead"));
     expect(loadSignInBrand).toHaveBeenCalledWith("sample-roofing");
   });
 
