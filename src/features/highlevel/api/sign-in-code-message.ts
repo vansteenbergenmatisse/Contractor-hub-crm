@@ -1,12 +1,13 @@
-import { parseEnv, readSignInCodeSenderLocationId } from "@/shared/config";
+import { parseEnv } from "@/shared/config";
 import { findTenantByLocation } from "../db/onboarding";
 import { readLocationState } from "../db/token-store";
 import { toE164 } from "./contact-create";
 import { getTokenService } from "./routes";
 
-// Sign-in codes (auth's "Sign in with a code", user request 2026-12-12) go out through Forge Forward's
-// own HighLevel sub-account, named by SIGN_IN_CODE_SENDER_LOCATION_ID. The app must be installed there:
-// its stored location token is used (refreshed once on a 401 by the token service).
+// Sign-in codes (auth's "Sign in with a code", user request 2026-12-12) go out through the HighLevel
+// sub-account of the person's own client (user decision 2026-12-13): that tenant's connected location
+// and its stored location token (refreshed once on a 401 by the token service). A client whose
+// connection is not usable gets no code ("not_configured"; the visitor sees the same answer as always).
 // 1. POST /contacts/upsert (scope contacts.write, Version 2021-07-28) with only the locationId and the
 //    one field the code goes to (email or phone), so an existing contact's other fields are not changed.
 //    The answer's contact.id is the recipient.
@@ -34,9 +35,10 @@ export type SignInCodeRequests = {
 };
 
 export type SignInCodeMessengerDeps = {
-  senderLocationId: string | null;
-  // The CRM tenant of the sender location and whether its app connection is usable.
-  findSender: (locationId: string) => Promise<{ tenantId: string; connected: boolean } | null>;
+  // False when the HighLevel env is missing.
+  configured: boolean;
+  // The tenant's own HighLevel location and whether its app connection is usable.
+  findSender: (tenantId: string) => Promise<{ locationId: string; connected: boolean } | null>;
   withToken: (tenantId: string, call: (token: string) => Promise<Response>) => Promise<Response>;
   requests: SignInCodeRequests;
 };
@@ -74,23 +76,23 @@ async function readObject(response: Response): Promise<Record<string, unknown> |
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
 export function createSignInCodeMessenger(deps: SignInCodeMessengerDeps) {
-  async function sender(): Promise<{ tenantId: string; locationId: string } | null> {
-    const locationId = deps.senderLocationId;
-    if (!locationId || !LOCATION_ID.test(locationId)) return null;
+  async function sender(tenantId: string): Promise<{ tenantId: string; locationId: string } | null> {
+    if (!deps.configured) return null;
     try {
-      const found = await deps.findSender(locationId);
-      return found?.connected ? { tenantId: found.tenantId, locationId } : null;
+      const found = await deps.findSender(tenantId);
+      return found?.connected && LOCATION_ID.test(found.locationId) ? { tenantId, locationId: found.locationId } : null;
     } catch {
       return null;
     }
   }
 
   async function ready(): Promise<boolean> {
-    return (await sender()) !== null;
+    return deps.configured;
   }
 
-  async function send(message: SignInCodeMessage): Promise<SignInCodeOutcome> {
-    const from = await sender();
+  // Sends from the sub-account of `tenantId`, the person's own client.
+  async function send(tenantId: string, message: SignInCodeMessage): Promise<SignInCodeOutcome> {
+    const from = await sender(tenantId);
     if (!from) return "not_configured";
     try {
       const target = message.channel === "email" ? { email: message.email } : { phone: message.phone };
@@ -135,16 +137,30 @@ export function createSignInCodeMessenger(deps: SignInCodeMessengerDeps) {
 
 export type SignInCodeMessenger = ReturnType<typeof createSignInCodeMessenger>;
 
+// The tenant's own sub-account, usable only when its stored connection is connected and that location
+// belongs back to the same tenant, which is connected too.
+export async function findSignInCodeSender(
+  tenantId: string,
+  lookups: {
+    readLocation: (tenantId: string) => Promise<{ locationId: string; status: string } | null>;
+    findTenantByLocation: (locationId: string) => Promise<{ tenantId: string; status: string } | null>;
+  },
+): Promise<{ locationId: string; connected: boolean } | null> {
+  const state = await lookups.readLocation(tenantId);
+  if (!state) return null;
+  const tenant = await lookups.findTenantByLocation(state.locationId);
+  return { locationId: state.locationId, connected: state.status === "connected" && tenant?.tenantId === tenantId && tenant.status === "connected" };
+}
+
 // Bound to the env, the token service and the database. Env is read per call, so the build needs none;
 // with the HighLevel env missing the messenger is "not set up".
 export function createSignInCodeMessengerFromEnv(): SignInCodeMessenger {
-  const senderLocationId = readSignInCodeSenderLocationId();
   let env: ReturnType<typeof parseEnv<"highlevel">>;
   try {
     env = parseEnv("highlevel");
   } catch {
     return createSignInCodeMessenger({
-      senderLocationId: null,
+      configured: false,
       findSender: async () => null,
       withToken: async () => {
         throw new Error("not configured");
@@ -153,13 +169,12 @@ export function createSignInCodeMessengerFromEnv(): SignInCodeMessenger {
     });
   }
   return createSignInCodeMessenger({
-    senderLocationId,
-    findSender: async (locationId) => {
-      const tenant = await findTenantByLocation(locationId);
-      if (!tenant) return null;
-      const state = await readLocationState(tenant.tenantId, env.TOKEN_ENCRYPTION_KEY);
-      return { tenantId: tenant.tenantId, connected: tenant.status === "connected" && state?.status === "connected" && state.locationId === locationId };
-    },
+    configured: true,
+    findSender: (tenantId) =>
+      findSignInCodeSender(tenantId, {
+        readLocation: (id) => readLocationState(id, env.TOKEN_ENCRYPTION_KEY),
+        findTenantByLocation,
+      }),
     withToken: getTokenService().withLocationToken,
     requests: createSignInCodeRequests(env.GHL_API_BASE_URL),
   });

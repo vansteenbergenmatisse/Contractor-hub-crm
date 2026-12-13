@@ -264,6 +264,7 @@ export {
   SIGN_IN_CODE_SUBJECT,
   SIGN_IN_CODE_TEXT,
   createSignInCodeMessenger,
+  findSignInCodeSender,
   createSignInCodeMessengerFromEnv,
   createSignInCodeRequests,
   type SignInCodeMessage,

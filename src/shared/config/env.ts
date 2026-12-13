@@ -69,11 +69,3 @@ export function parseEnv<G extends EnvGroup>(
   }
   return Object.fromEntries(names.map((name) => [name, (source[name] as string).trim()])) as EnvValues<G>;
 }
-
-// Optional. The HighLevel location id of Forge Forward's own sub-account that sends sign-in codes by
-// email and text (auth's "Sign in with a code"). Null when unset or not shaped like a location id: code
-// sign-in then answers "not set up yet" (fail closed).
-export function readSignInCodeSenderLocationId(source: EnvSource = process.env): string | null {
-  const value = source.SIGN_IN_CODE_SENDER_LOCATION_ID?.trim() ?? "";
-  return /^[A-Za-z0-9_-]{1,64}$/.test(value) ? value : null;
-}
