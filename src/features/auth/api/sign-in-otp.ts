@@ -6,9 +6,8 @@ import { clientTenant, createSessionStarter, type DeviceSignInOptions } from "./
 import { normalizeEmail } from "./invite-check";
 
 // "Sign in with a code" by email or text (user request 2026-12-12). The person types their email and
-// picks Email me a code or Text me a code; an 8-digit one-time code goes out through Forge Forward's own
-// HighLevel sub-account (SIGN_IN_CODE_SENDER_LOCATION_ID, see the highlevel feature's
-// sign-in-code-message.ts). The email goes only to the account's own email, the text only to the
+// picks Email me a code or Text me a code; an 8-digit one-time code goes out through the HighLevel
+// sub-account of the person's own client (see the highlevel feature's sign-in-code-message.ts). The email goes only to the account's own email, the text only to the
 // phone on the person's own HighLevel user, never to anything the visitor typed.
 //
 // Rules: only an HMAC of the code (keyed with a subkey of the Better Auth secret, bound to the user) is
@@ -59,7 +58,7 @@ export type SignInOtpStore = {
 };
 
 export type SignInOtpSender = {
-  // False when SIGN_IN_CODE_SENDER_LOCATION_ID is unset or that sub-account has no usable connection.
+  // False when the HighLevel env is missing. A client without a usable connection is found per send.
   configured(): Promise<boolean>;
   deliver(input: { channel: SignInOtpChannel; userId: string; tenantId: string; email: string; code: string }): Promise<SignInOtpDelivery>;
 };

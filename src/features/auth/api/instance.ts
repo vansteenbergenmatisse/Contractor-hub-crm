@@ -199,14 +199,14 @@ export function getAuth(): Auth {
       appUrl: env.APP_URL,
       deviceSignIn: true,
       signInHint: { slugForTenant: (tenantId) => findSignInSlugByTenant(tenantId) },
-      // "Sign in with a code" by email or text. The messenger is built per call, so
-      // SIGN_IN_CODE_SENDER_LOCATION_ID and the HighLevel env are read when a code is asked for.
+      // "Sign in with a code" by email or text, sent from the person's own client's sub-account. The
+      // messenger is built per call, so the HighLevel env is read when a code is asked for.
       signInOtp: {
         store: signInOtpStore,
         sender: createSignInOtpSender({
           messenger: {
             ready: () => createSignInCodeMessengerFromEnv().ready(),
-            send: (message) => createSignInCodeMessengerFromEnv().send(message),
+            send: (tenantId, message) => createSignInCodeMessengerFromEnv().send(tenantId, message),
             readUserPhone: (tenantId, hlUserId, email) => createSignInCodeMessengerFromEnv().readUserPhone(tenantId, hlUserId, email),
           },
           findLink: findLinkByUserId,

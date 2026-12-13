@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createSignInCodeMessenger,
   createSignInCodeRequests,
+  findSignInCodeSender,
   SIGN_IN_CODE_TEXT,
   type SignInCodeMessengerDeps,
 } from "@/features/highlevel";
 
-// Sign-in codes go out through Forge Forward's own HighLevel sub-account (SIGN_IN_CODE_SENDER_LOCATION_ID):
+// Sign-in codes go out through the person's own client's HighLevel sub-account (user decision 2026-12-13):
 // upsert a contact there for the recipient, then POST /conversations/messages. Fixtures follow
 // HighLevel's OpenAPI files (apps/contacts.json, apps/conversations.json, apps/users.json); no live call.
 const SENDER = "senderLoc01";
@@ -17,8 +18,8 @@ type Call = { what: string; token: string; arg: unknown };
 function setup(overrides: Partial<SignInCodeMessengerDeps> = {}, answers: { upsert?: Response; send?: Response; user?: Response } = {}) {
   const calls: Call[] = [];
   const deps: SignInCodeMessengerDeps = {
-    senderLocationId: SENDER,
-    findSender: async (locationId) => (locationId === SENDER ? { tenantId: "ff-tenant", connected: true } : null),
+    configured: true,
+    findSender: async (tenantId) => (tenantId === "client-tenant" ? { locationId: SENDER, connected: true } : null),
     withToken: async (tenantId, call) => call(`token-of-${tenantId}`),
     requests: {
       upsertContact: async (token, body) => {
@@ -40,14 +41,23 @@ function setup(overrides: Partial<SignInCodeMessengerDeps> = {}, answers: { upse
 }
 
 describe("is code sign-in set up", () => {
-  it("is ready with a sender location that is a connected tenant", async () => {
+  it("is ready when the HighLevel env is there", async () => {
     expect(await setup().messenger.ready()).toBe(true);
   });
 
+  it("is not ready without the HighLevel env, and sends nothing", async () => {
+    const { messenger, calls } = setup({ configured: false });
+    expect(await messenger.ready()).toBe(false);
+    expect(await messenger.send("client-tenant", { channel: "email", email: "o@example.test", code: "123456" })).toBe("not_configured");
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("the sender is the person's own sub-account", () => {
   it.each([
-    ["no sender location", { senderLocationId: null }],
-    ["an unknown location", { findSender: async () => null }],
-    ["a disconnected sender", { findSender: async () => ({ tenantId: "ff-tenant", connected: false }) }],
+    ["a client with no location connection", { findSender: async () => null }],
+    ["a disconnected client", { findSender: async () => ({ locationId: SENDER, connected: false }) }],
+    ["a location id that is not one", { findSender: async () => ({ locationId: "../x?y", connected: true }) }],
     [
       "a failing lookup",
       {
@@ -56,10 +66,28 @@ describe("is code sign-in set up", () => {
         },
       },
     ],
-  ])("is not ready with %s", async (_name, overrides) => {
+  ])("sends nothing for %s", async (_name, overrides) => {
     const { messenger, calls } = setup(overrides as Partial<SignInCodeMessengerDeps>);
-    expect(await messenger.ready()).toBe(false);
-    expect(await messenger.send({ channel: "email", email: "o@example.test", code: "123456" })).toBe("not_configured");
+    expect(await messenger.send("client-tenant", { channel: "email", email: "o@example.test", code: "123456" })).toBe("not_configured");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("looks up and uses the sub-account and token of the tenant it was given", async () => {
+    const asked: string[] = [];
+    const { messenger, calls } = setup({
+      findSender: async (tenantId) => {
+        asked.push(tenantId);
+        return { locationId: `loc-of-${tenantId}`, connected: true };
+      },
+    });
+    expect(await messenger.send("other-tenant", { channel: "email", email: "o@example.test", code: "123456" })).toBe("failed");
+    expect(asked).toEqual(["other-tenant"]);
+    expect(calls[0]).toEqual({ what: "upsert", token: "token-of-other-tenant", arg: { locationId: "loc-of-other-tenant", email: "o@example.test" } });
+  });
+
+  it("never sends from another client's sub-account", async () => {
+    const { messenger, calls } = setup();
+    expect(await messenger.send("other-tenant", { channel: "email", email: "o@example.test", code: "123456" })).toBe("not_configured");
     expect(calls).toHaveLength(0);
   });
 });
@@ -67,9 +95,9 @@ describe("is code sign-in set up", () => {
 describe("sending the code", () => {
   it("emails: upserts the contact by email only, then sends an Email message to it", async () => {
     const { messenger, calls } = setup();
-    expect(await messenger.send({ channel: "email", email: "o@example.test", code: "123456" })).toBe("sent");
+    expect(await messenger.send("client-tenant", { channel: "email", email: "o@example.test", code: "123456" })).toBe("sent");
     expect(calls.map((c) => c.what)).toEqual(["upsert", "send"]);
-    expect(calls[0]).toEqual({ what: "upsert", token: "token-of-ff-tenant", arg: { locationId: SENDER, email: "o@example.test" } });
+    expect(calls[0]).toEqual({ what: "upsert", token: "token-of-client-tenant", arg: { locationId: SENDER, email: "o@example.test" } });
     const body = calls[1].arg as Record<string, unknown>;
     expect(body).toMatchObject({ type: "Email", contactId: "contact-1", emailTo: "o@example.test" });
     expect(body.subject).toBe("Your Contractor Hub sign-in code");
@@ -79,7 +107,7 @@ describe("sending the code", () => {
 
   it("texts: upserts the contact by phone only, then sends an SMS message to it", async () => {
     const { messenger, calls } = setup();
-    expect(await messenger.send({ channel: "sms", phone: "+15551234567", code: "654321" })).toBe("sent");
+    expect(await messenger.send("client-tenant", { channel: "sms", phone: "+15551234567", code: "654321" })).toBe("sent");
     expect(calls[0].arg).toEqual({ locationId: SENDER, phone: "+15551234567" });
     expect(calls[1].arg).toEqual({ type: "SMS", contactId: "contact-1", toNumber: "+15551234567", message: SIGN_IN_CODE_TEXT("654321") });
   });
@@ -96,7 +124,7 @@ describe("sending the code", () => {
     ["a message answer without a message id", { send: json(200, { status: "failed" }) }],
   ])("fails on %s", async (_name, answers) => {
     const { messenger } = setup({}, answers);
-    expect(await messenger.send({ channel: "sms", phone: "+15551234567", code: "123456" })).toBe("failed");
+    expect(await messenger.send("client-tenant", { channel: "sms", phone: "+15551234567", code: "123456" })).toBe("failed");
   });
 
   it("fails when HighLevel cannot be reached or the token is gone", async () => {
@@ -105,7 +133,7 @@ describe("sending the code", () => {
         throw new Error("not_connected");
       },
     });
-    expect(await messenger.send({ channel: "email", email: "o@example.test", code: "123456" })).toBe("failed");
+    expect(await messenger.send("client-tenant", { channel: "email", email: "o@example.test", code: "123456" })).toBe("failed");
   });
 });
 
@@ -154,5 +182,30 @@ describe("the requests", () => {
     ]);
     expect((calls[0][1].headers as Record<string, string>).authorization).toBe("Bearer tok");
     expect(JSON.parse(calls[0][1].body as string)).toEqual({ locationId: SENDER, email: "o@example.test" });
+  });
+});
+
+describe("finding the person's own sub-account", () => {
+  const lookups = (state: { locationId: string; status: string } | null, tenant: { tenantId: string; status: string } | null) => ({
+    readLocation: async () => state,
+    findTenantByLocation: async () => tenant,
+  });
+  const LIVE = { locationId: "loc-A", status: "connected" };
+
+  it("is the tenant's connected location", async () => {
+    expect(await findSignInCodeSender("A", lookups(LIVE, { tenantId: "A", status: "connected" }))).toEqual({ locationId: "loc-A", connected: true });
+  });
+
+  it("is nothing without a stored connection", async () => {
+    expect(await findSignInCodeSender("A", lookups(null, { tenantId: "A", status: "connected" }))).toBeNull();
+  });
+
+  it.each([
+    ["the connection is not connected", { locationId: "loc-A", status: "disconnected" }, { tenantId: "A", status: "connected" }],
+    ["the location belongs to another tenant", LIVE, { tenantId: "B", status: "connected" }],
+    ["the location has no tenant", LIVE, null],
+    ["the tenant is not connected", LIVE, { tenantId: "A", status: "uninstalled" }],
+  ])("is not usable when %s", async (_name, state, tenant) => {
+    expect(await findSignInCodeSender("A", lookups(state, tenant))).toEqual({ locationId: "loc-A", connected: false });
   });
 });
