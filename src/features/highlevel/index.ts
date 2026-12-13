@@ -260,3 +260,16 @@ export {
   type OpportunityMoveRequests,
   type OpportunityStageBody,
 } from "./api/opportunity-move";
+export {
+  SIGN_IN_CODE_SUBJECT,
+  SIGN_IN_CODE_TEXT,
+  createSignInCodeMessenger,
+  createSignInCodeMessengerFromEnv,
+  createSignInCodeRequests,
+  type SignInCodeMessage,
+  type SignInCodeMessenger,
+  type SignInCodeMessengerDeps,
+  type SignInCodeOutcome,
+  type SignInCodeRequests,
+  type UserPhoneRead,
+} from "./api/sign-in-code-message";

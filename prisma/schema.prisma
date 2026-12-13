@@ -129,6 +129,8 @@ model User {
   invitesCreated Invite[]
   unusedMarker   UnusedAccountMarker?
   agencyAccount  AgencyAccount?
+  signInOtps     SignInOtp[]
+  signInOtpFails SignInOtpFailure[]
 
   @@index([tenantId])
 }
@@ -223,6 +225,39 @@ model RateLimit {
   key         String @unique
   count       Int
   lastRequest BigInt
+}
+
+// "Sign in with a code" by email or text (src/features/auth/api/sign-in-otp.ts, user request
+// 2026-12-12). One live code per user: a new one replaces the old. Only an HMAC of the 6-digit code is
+// stored (keyed with a subkey of the Better Auth secret, bound to the user). `attempts` counts tries;
+// at 5 the code is dead. `usedAt` makes it single use. `tenantId` is the client the code was sent for,
+// so a code never follows a moved account. No relation to Tenant, so that model stays untouched.
+model SignInOtp {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenantId  String
+  codeHash  String
+  // "email" or "sms"
+  channel   String
+  attempts  Int       @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// One row per wrong sign-in code, kept across codes (a new code brings new tries): at 10 rows in 24
+// hours no code is sent or accepted for that person. Rows older than a day are deleted on insert.
+model SignInOtpFailure {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
 }
 
 // One invite = one future user of one tenant. Only the SHA-256 of the single-use code is stored;
