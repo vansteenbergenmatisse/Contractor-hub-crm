@@ -245,3 +245,16 @@ export {
   type ContactExportRow,
   type NewContact,
 } from "./api/contact-create";
+export {
+  OPPORTUNITY_MOVES_PER_MINUTE,
+  createOpportunityMoveRequests,
+  createOpportunityMoverFrom,
+  createTenantOpportunityMover,
+  moveOpportunityStage,
+  type OpportunityMoveDeps,
+  type OpportunityMoveInput,
+  type OpportunityMoveOutcome,
+  type OpportunityMoveRateLimit,
+  type OpportunityMoveRequests,
+  type OpportunityStageBody,
+} from "./api/opportunity-move";
