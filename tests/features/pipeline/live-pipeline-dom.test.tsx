@@ -15,6 +15,7 @@ vi.mock("@/features/app-shell", async (original) => ({
     nav.rows = rows;
   },
   PageAction: ({ children }: { children: React.ReactNode }) => <div data-testid="action">{children}</div>,
+  useShell: () => ({ sendTimer: vi.fn(), askReason: vi.fn() }),
 }));
 
 import { LivePipelinePage, LivePipelineSkeleton, type PipelineResult } from "@/features/pipeline";

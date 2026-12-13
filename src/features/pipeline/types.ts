@@ -99,6 +99,11 @@ export type StubView = {
   showClassName: string;
 };
 
+// One card's move, as the browser asks for it. The server reads the deal again before any write.
+export type StageMoveInput = { opportunityId: string; pipelineId: string; fromStageId: string; toStageId: string };
+// What the server's move gave (the HighLevel adapter's outcome; the route wires the two together).
+export type StageMoveOutcome = "moved" | "stale" | "not_found" | "refused" | "unsure" | "reconnect" | "unavailable" | "busy";
+
 // The real, read-only board. Stages come from the tenant's own pipeline at runtime.
 
 // What the injected reader answers (the server page passes it; this feature never calls the CRM).
