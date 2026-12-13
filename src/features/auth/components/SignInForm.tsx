@@ -38,6 +38,13 @@ export function SignInForm({
   const installed = useInstalledApp();
   // Which second way in is open on the HighLevel page: none, the code or the password form.
   const [panel, setPanel] = useState<"none" | "code" | "password">("none");
+  // True once the person opened a panel: from then on an opened form takes the focus (in the installed
+  // app the code panel is open on page load and must not grab it then).
+  const [tapped, setTapped] = useState(false);
+  const openPanel = (next: "code" | "password") => {
+    setTapped(true);
+    setPanel(next);
+  };
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -125,7 +132,8 @@ export function SignInForm({
   // Two choices (user request 2026-12-12): Sign in with HighLevel and Sign in with a code. Email and
   // password sit behind "Use a password instead". One form is open at a time. In the installed app
   // HighLevel signs in Safari instead, so the code comes first and open there.
-  const code = <CodeSignIn open={panel === "code" || (installed && panel === "none")} onOpen={() => setPanel("code")} focus={!installed} />;
+  const codeOpen = panel === "code" || (installed && panel === "none");
+  const code = <CodeSignIn open={codeOpen} onOpen={() => openPanel("code")} focus={!installed || tapped} />;
   return (
     <AuthCard title="Sign in" subtitle={subtitle} brand={brand}>
       {installed ? (
@@ -135,7 +143,8 @@ export function SignInForm({
         </div>
       ) : null}
       <div className="fd-lhl">
-        <a className={`fd-btn ${installed ? "is-plain" : "is-fill"} fd-lgo`} href={highLevel.href} rel="noopener noreferrer" aria-describedby="fd-lhl-hint">Sign in with HighLevel</a>
+        {/* One filled main action: plain while the code panel (with its own filled button) is open. */}
+        <a className={`fd-btn ${codeOpen ? "is-plain" : "is-fill"} fd-lgo`} href={highLevel.href} rel="noopener noreferrer" aria-describedby="fd-lhl-hint">Sign in with HighLevel</a>
         <p className="fd-lsub" id="fd-lhl-hint">
           {highLevel.direct
             ? "HighLevel opens your CRM page. Sign in there if it asks, then you come back here."
@@ -149,7 +158,7 @@ export function SignInForm({
       {panel === "password" ? (
         passwordForm
       ) : (
-        <button type="button" className="fd-link fd-lalt" onClick={() => setPanel("password")}>
+        <button type="button" className="fd-link fd-lalt" onClick={() => openPanel("password")}>
           Use a password instead
         </button>
       )}

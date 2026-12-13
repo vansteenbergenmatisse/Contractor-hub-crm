@@ -33,4 +33,17 @@ export const signInOtpStore: SignInOtpStore = {
     const used = await getPrisma().signInOtp.updateMany({ where: { id, usedAt: null, expiresAt: { gt: now } }, data: { usedAt: now } });
     return used.count === 1;
   },
+
+  // A wrong code. Rows older than a day no longer count; they go in the same transaction.
+  async recordFailure(userId, now) {
+    const dayAgo = new Date(now.getTime() - 24 * 3600_000);
+    await getPrisma().$transaction([
+      getPrisma().signInOtpFailure.deleteMany({ where: { createdAt: { lt: dayAgo } } }),
+      getPrisma().signInOtpFailure.create({ data: { userId, createdAt: now } }),
+    ]);
+  },
+
+  async countFailures(userId, since) {
+    return getPrisma().signInOtpFailure.count({ where: { userId, createdAt: { gte: since } } });
+  },
 };

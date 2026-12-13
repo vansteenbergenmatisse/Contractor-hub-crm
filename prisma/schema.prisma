@@ -130,6 +130,7 @@ model User {
   unusedMarker   UnusedAccountMarker?
   agencyAccount  AgencyAccount?
   signInOtps     SignInOtp[]
+  signInOtpFails SignInOtpFailure[]
 
   @@index([tenantId])
 }
@@ -245,6 +246,18 @@ model SignInOtp {
   createdAt DateTime  @default(now())
 
   @@index([userId])
+}
+
+// One row per wrong sign-in code, kept across codes (a new code brings new tries): at 10 rows in 24
+// hours no code is sent or accepted for that person. Rows older than a day are deleted on insert.
+model SignInOtpFailure {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
 }
 
 // One invite = one future user of one tenant. Only the SHA-256 of the single-use code is stored;

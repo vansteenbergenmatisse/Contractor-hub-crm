@@ -13,3 +13,5 @@ a.fd-lforgot:not(:hover):not(:focus-visible) { text-decoration: none; }
 .fd-lbg { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; }
 /* A secondary link-button under a sign-in panel ("Use a password instead", "Send a new code"). */
 .fd-lalt { align-self: center; }
+/* A panel inside a panel (the code form under the HighLevel button): the outer one keeps the margin. */
+.fd-lhl > .fd-lhl { margin-bottom: 0; }

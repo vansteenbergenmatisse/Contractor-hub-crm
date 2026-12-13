@@ -7,11 +7,13 @@ import {
   normalizeSignInOtp,
   SIGN_IN_OTP_MAX_ATTEMPTS,
   SIGN_IN_OTP_SECONDS,
+  SIGN_IN_OTP_USER_FAILURE_MAX,
+  SIGN_IN_OTP_USER_FAILURE_WINDOW_MS,
   type SignInOtpDelivery,
   type SignInOtpStore,
 } from "../../../src/features/auth/api/sign-in-otp";
 
-// "Sign in with a code" by email or text (user request 2026-12-12): a 6-digit one-time code sent
+// "Sign in with a code" by email or text (user request 2026-12-12): an 8-digit one-time code sent
 // through Forge Forward's own HighLevel sub-account. Hashed at rest, 10 minutes, 5 wrong tries, single
 // use, rate limited, and the same answer whether or not the email has an account.
 const BASE = "https://app.example.test";
@@ -23,8 +25,15 @@ type Row = { id: string; userId: string; tenantId: string; codeHash: string; cha
 // The database store's rules, in memory (db/sign-in-otp.ts is the Prisma version).
 function memoryStore() {
   const rows: Row[] = [];
+  const failures: Array<{ userId: string; at: Date }> = [];
   let next = 0;
   const store: SignInOtpStore = {
+    async recordFailure(userId, now) {
+      failures.push({ userId, at: now });
+    },
+    async countFailures(userId, since) {
+      return failures.filter((f) => f.userId === userId && f.at >= since).length;
+    },
     async issue(input) {
       for (let i = rows.length - 1; i >= 0; i -= 1) if (rows[i].userId === input.userId) rows.splice(i, 1);
       rows.push({ id: `otp${(next += 1)}`, ...input, attempts: 0, usedAt: null });
@@ -42,14 +51,14 @@ function memoryStore() {
       return true;
     },
   };
-  return { rows, store };
+  return { rows, failures, store };
 }
 
 type Sent = { channel: string; userId: string; tenantId: string; email: string; code: string };
 
 async function setup(options: { configured?: boolean; blocked?: (tenantId: string) => Promise<boolean>; limit?: (key: string) => Promise<boolean>; delivery?: SignInOtpDelivery } = {}) {
   const db = { user: [], session: [], account: [], verification: [], rateLimit: [] };
-  const { rows, store } = memoryStore();
+  const { rows, failures, store } = memoryStore();
   const sent: Sent[] = [];
   const limitKeys: string[] = [];
   const auth = createAuth({
@@ -76,7 +85,7 @@ async function setup(options: { configured?: boolean; blocked?: (tenantId: strin
   const guards = createGuards({ getSession: (request) => readSession(auth, request.headers) });
   const owner = await createInvitedUser(auth, { email: "o@example.test", name: "O", password: PASSWORD, role: "owner", tenantId: "A" });
   const admin = await createInvitedUser(auth, { email: "admin@example.test", name: "Ad", password: PASSWORD, role: "admin", tenantId: null });
-  return { auth, guards, rows, sent, limitKeys, owner, admin };
+  return { auth, guards, rows, failures, store, sent, limitKeys, owner, admin };
 }
 
 type Auth = Awaited<ReturnType<typeof setup>>["auth"];
@@ -97,20 +106,20 @@ afterEach(() => {
 });
 
 describe("the one-time code", () => {
-  it("is 6 random digits", () => {
+  it("is 8 random digits", () => {
     const codes = new Set<string>();
     for (let i = 0; i < 200; i += 1) {
       const code = newSignInOtpCode();
-      expect(code).toMatch(/^\d{6}$/);
+      expect(code).toMatch(/^\d{8}$/);
       codes.add(code);
     }
     expect(codes.size).toBeGreaterThan(190);
   });
 
-  it("normalises spaces and dashes and refuses anything that is not 6 digits", () => {
-    expect(normalizeSignInOtp(" 123 456 ")).toBe("123456");
-    expect(normalizeSignInOtp("123-456")).toBe("123456");
-    for (const bad of ["12345", "1234567", "abcdef", "ABCD-EFGH", 123456, null]) expect(normalizeSignInOtp(bad)).toBeNull();
+  it("normalises spaces and dashes and refuses anything that is not 8 digits", () => {
+    expect(normalizeSignInOtp(" 1234 5678 ")).toBe("12345678");
+    expect(normalizeSignInOtp("1234-5678")).toBe("12345678");
+    for (const bad of ["123456", "1234567", "123456789", "abcdefgh", "ABCD-EFGH", 12345678, null]) expect(normalizeSignInOtp(bad)).toBeNull();
   });
 
   it("is stored only as a keyed hash bound to the user", () => {
@@ -121,9 +130,11 @@ describe("the one-time code", () => {
     expect(hashSignInOtp("123456", "user-1", Buffer.alloc(32, 8).toString("base64"))).not.toBe(hash);
   });
 
-  it("lives 10 minutes and allows 5 tries", () => {
+  it("lives 10 minutes and allows 5 tries, and 10 wrong codes a day per person", () => {
     expect(SIGN_IN_OTP_SECONDS).toBe(600);
     expect(SIGN_IN_OTP_MAX_ATTEMPTS).toBe(5);
+    expect(SIGN_IN_OTP_USER_FAILURE_MAX).toBe(10);
+    expect(SIGN_IN_OTP_USER_FAILURE_WINDOW_MS).toBe(24 * 3600_000);
   });
 });
 
@@ -230,7 +241,7 @@ describe("signing in with the code", () => {
   it("starts the normal long session for the account", async () => {
     const { auth, guards, sent, owner } = await setup();
     await send(auth, "o@example.test");
-    const response = await verify(auth, "O@example.test", ` ${sent[0].code.slice(0, 3)} ${sent[0].code.slice(3)}`);
+    const response = await verify(auth, "O@example.test", ` ${sent[0].code.slice(0, 4)} ${sent[0].code.slice(4)}`);
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     const user = await guards.currentUser(new Request(BASE, { headers: { cookie: cookieHeader(response) } }));
@@ -248,7 +259,7 @@ describe("signing in with the code", () => {
   it("dies after 5 wrong tries, even with the right code after", async () => {
     const { auth, sent } = await setup();
     await send(auth, "o@example.test");
-    const wrong = sent[0].code === "000000" ? "111111" : "000000";
+    const wrong = sent[0].code === "00000000" ? "11111111" : "00000000";
     for (let i = 0; i < SIGN_IN_OTP_MAX_ATTEMPTS; i += 1) expect((await verify(auth, "o@example.test", wrong)).status).toBe(403);
     expect((await verify(auth, "o@example.test", sent[0].code)).status).toBe(403);
   });
@@ -270,7 +281,7 @@ describe("signing in with the code", () => {
 
   it("gives the same answer for an unknown email, a malformed code and a wrong code", async () => {
     const { auth } = await setup();
-    const answers = await Promise.all([verify(auth, "nobody@example.test", "123456"), verify(auth, "o@example.test", "12"), verify(auth, "o@example.test", "123456")]);
+    const answers = await Promise.all([verify(auth, "nobody@example.test", "12345678"), verify(auth, "o@example.test", "12"), verify(auth, "o@example.test", "12345678")]);
     for (const answer of answers) expect(answer.status).toBe(403);
     const bodies = await Promise.all(answers.map((answer) => answer.text()));
     expect(new Set(bodies).size).toBe(1);
@@ -296,5 +307,68 @@ describe("signing in with the code", () => {
     expect((await verify(auth, "o@example.test", sent[0].code)).status).toBe(429);
     expect(limitKeys.some((key) => key.startsWith("otp-verify-email:"))).toBe(true);
     expect(limitKeys.join(" ")).not.toContain("example.test");
+  });
+});
+
+const wrongFor = (code: string) => (code === "00000000" ? "11111111" : "00000000");
+
+describe("limits that span codes (review 2026-12-12)", () => {
+  it("after 10 wrong codes in a day, sends no more codes and refuses the right one; the password still works", async () => {
+    const { auth, sent, failures } = await setup();
+    for (let round = 0; round < 2; round += 1) {
+      await send(auth, "o@example.test");
+      const code = sent[sent.length - 1].code;
+      for (let i = 0; i < 5; i += 1) expect((await verify(auth, "o@example.test", wrongFor(code))).status).toBe(403);
+    }
+    expect(failures).toHaveLength(10);
+    const before = sent.length;
+    expect((await send(auth, "o@example.test")).status).toBe(200);
+    expect(sent).toHaveLength(before);
+    const password = await auth.handler(post("/sign-in/email", { email: "o@example.test", password: PASSWORD }));
+    expect(password.status).toBe(200);
+  });
+
+  it("refuses even a right code once the person hit the daily cap", async () => {
+    const { auth, sent, store, owner } = await setup();
+    await send(auth, "o@example.test");
+    for (let i = 0; i < 10; i += 1) await store.recordFailure(owner.userId, new Date());
+    expect((await verify(auth, "o@example.test", sent[0].code)).status).toBe(403);
+  });
+
+  it("forgets failures older than a day", async () => {
+    const { auth, sent, store, owner } = await setup();
+    const old = new Date(Date.now() - SIGN_IN_OTP_USER_FAILURE_WINDOW_MS - 1000);
+    for (let i = 0; i < 10; i += 1) await store.recordFailure(owner.userId, old);
+    await send(auth, "o@example.test");
+    expect(sent).toHaveLength(1);
+    expect((await verify(auth, "o@example.test", sent[0].code)).status).toBe(200);
+  });
+
+  it("holds every send at the global hourly ceiling, with an alert line", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { auth, sent, limitKeys } = await setup({ limit: async (key) => key !== "otp-send-global" });
+    expect((await send(auth, "o@example.test")).status).toBe(429);
+    expect(sent).toHaveLength(0);
+    expect(limitKeys).toContain("otp-send-global");
+    expect(info.mock.calls.map(([line]) => String(line)).some((line) => line.includes('"reason":"global_cap"') && line.includes('"alert":"true"'))).toBe(true);
+  });
+
+  it("holds every sign-in try at the global hourly ceiling, with an alert line", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    let capped = false;
+    const { auth, sent } = await setup({ limit: async (key) => !(capped && key === "otp-verify-global") });
+    await send(auth, "o@example.test");
+    capped = true;
+    expect((await verify(auth, "o@example.test", sent[0].code)).status).toBe(429);
+    expect(info.mock.calls.map(([line]) => String(line)).some((line) => line.includes("sign_in_otp_verify") && line.includes('"alert":"true"'))).toBe(true);
+  });
+
+  it("does the same database work for an unknown email as for a known one (timing)", async () => {
+    const { auth, store } = await setup();
+    const claim = vi.spyOn(store, "claimAttempt");
+    const count = vi.spyOn(store, "countFailures");
+    expect((await verify(auth, "nobody@example.test", "12345678")).status).toBe(403);
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(count).toHaveBeenCalledTimes(1);
   });
 });

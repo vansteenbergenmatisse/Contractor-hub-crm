@@ -186,7 +186,7 @@ Sources read in this session: help.gohighlevel.com article 48001185767 (custom m
 
 # Sign-in codes by email and text: facts read from HighLevel's OpenAPI files (2026-12-12)
 
-Used by auth's "Sign in with a code" (`src/features/highlevel/api/sign-in-code-message.ts`). Source: the OpenAPI files `apps/contacts.json`, `apps/conversations.json` and `apps/users.json` in the GoHighLevel/highlevel-api-docs repository (main branch, fetched 2026-12-12). No call was made to HighLevel; every answer below is UNVERIFIED on a real response.
+Used by auth's "Sign in with a code" (8-digit codes) (`src/features/highlevel/api/sign-in-code-message.ts`). Source: the OpenAPI files `apps/contacts.json`, `apps/conversations.json` and `apps/users.json` in the GoHighLevel/highlevel-api-docs repository (main branch, fetched 2026-12-12). No call was made to HighLevel; every answer below is UNVERIFIED on a real response.
 
 **Sender.** Forge Forward's own sub-account, named by `SIGN_IN_CODE_SENDER_LOCATION_ID` (a location id). The app must be installed there; its stored location token is used through the token service (one refresh and retry on a 401).
 
@@ -201,3 +201,8 @@ Used by auth's "Sign in with a code" (`src/features/highlevel/api/sign-in-code-m
 - Whether `toNumber` and `emailTo` change the recipient or are only checked against the contact: the docs say `emailTo` must be "associated with the contact". Both are set to the same value the contact was upserted with.
 - Rate limits for messages: not stated beyond the general 100 per 10 seconds per location.
 - Error bodies: not used (status only); log lines carry no code, email or phone.
+
+**Risks of sending through our own sub-account (awaiting the user's sign-off; details in `docs/onboarding.md`, "Sign-in codes by email or text"):**
+- Every code is a message in the sender sub-account's conversation history: anyone with access there can read live codes. Restrict who can access that sub-account.
+- Each send upserts a contact there, so any workflow on contact create or update in that sub-account runs for every client person who asks for a code. Keep it workflow-free.
+- The text goes to the phone on the person's HighLevel user record; whoever can edit that record can receive the code.

@@ -6,7 +6,7 @@ import { clientTenant, createSessionStarter, type DeviceSignInOptions } from "./
 import { normalizeEmail } from "./invite-check";
 
 // "Sign in with a code" by email or text (user request 2026-12-12). The person types their email and
-// picks Email me a code or Text me a code; a 6-digit one-time code goes out through Forge Forward's own
+// picks Email me a code or Text me a code; an 8-digit one-time code goes out through Forge Forward's own
 // HighLevel sub-account (SIGN_IN_CODE_SENDER_LOCATION_ID, see the highlevel feature's
 // sign-in-code-message.ts). The email goes only to the account's own email, the text only to the
 // phone on the person's own HighLevel user, never to anything the visitor typed.
@@ -14,7 +14,11 @@ import { normalizeEmail } from "./invite-check";
 // Rules: only an HMAC of the code (keyed with a subkey of the Better Auth secret, bound to the user) is
 // stored; 10 minutes; at most 5 tries, each try is claimed in the database before the code is compared,
 // so parallel guesses cannot get more; single use; a new code replaces the old one; rate limits per
-// email and per address (keys hold keyed hashes, never the email or address). The send answer is the
+// email and per address (keys hold keyed hashes, never the email or address). Because a new code
+// brings 5 new tries, wrong codes are also counted per person across codes: at 10 in 24 hours no code
+// is sent or accepted for that person until the window passes (password and HighLevel sign-in still
+// work). A global hourly ceiling on sends and on sign-in tries stops a spray over many emails and
+// addresses; reaching it answers 429 to everyone and logs an alert line. The send answer is the
 // same whether or not the email has an account (the work runs after the answer), and every failed
 // sign-in gets the same 403. Who may get a code: the same people as the pairing code (clientTenant: an
 // owner or office person of a client, not turned off); never an admin or an agency account, which come
@@ -22,11 +26,19 @@ import { normalizeEmail } from "./invite-check";
 // (createSessionStarter), so a turned-off user, an uninstalled client and TenantLoginLock all refuse.
 export const SIGN_IN_OTP_SECONDS = 600;
 export const SIGN_IN_OTP_MAX_ATTEMPTS = 5;
+export const SIGN_IN_OTP_LENGTH = 8;
+export const SIGN_IN_OTP_USER_FAILURE_MAX = 10;
+export const SIGN_IN_OTP_USER_FAILURE_WINDOW_MS = 24 * 3600_000;
 // Proposals, not measured numbers.
 const SEND_PER_EMAIL = { limit: 5, windowMs: 3600_000 };
 const SEND_PER_ADDRESS = { limit: 20, windowMs: 3600_000 };
 const VERIFY_PER_EMAIL = { limit: 10, windowMs: 900_000 };
 const VERIFY_PER_ADDRESS = { limit: 30, windowMs: 900_000 };
+const SEND_GLOBAL = { limit: 300, windowMs: 3600_000 };
+const VERIFY_GLOBAL = { limit: 1000, windowMs: 3600_000 };
+// Claimed for an unknown email, so it costs the same database work as a known one. Never a user id.
+const NO_USER = "sign-in-otp:no-user";
+const OTP_PATTERN = /^\d{8}$/; // SIGN_IN_OTP_LENGTH digits
 const MAX_EMAIL_LENGTH = 254;
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -41,6 +53,9 @@ export type SignInOtpStore = {
   claimAttempt(userId: string, now: Date, max: number): Promise<{ id: string; tenantId: string; codeHash: string } | null>;
   // Marks the code used. False when it was already used or expired.
   consume(id: string, now: Date): Promise<boolean>;
+  // Wrong codes per person, across codes (the daily cap).
+  recordFailure(userId: string, now: Date): Promise<void>;
+  countFailures(userId: string, since: Date): Promise<number>;
 };
 
 export type SignInOtpSender = {
@@ -60,14 +75,14 @@ export type SignInOtpOptions = {
 };
 
 export function newSignInOtpCode(): string {
-  return String(randomInt(0, 1_000_000)).padStart(6, "0");
+  return String(randomInt(0, 10 ** SIGN_IN_OTP_LENGTH)).padStart(SIGN_IN_OTP_LENGTH, "0");
 }
 
-// Spaces and any dash a phone keyboard may type. Null when it is not 6 digits.
+// Spaces and any dash a phone keyboard may type. Null when it is not 8 digits.
 export function normalizeSignInOtp(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const code = raw.replace(/[\s\-‐‑‒–—−]/g, "");
-  return /^\d{6}$/.test(code) ? code : null;
+  return OTP_PATTERN.test(code) ? code : null;
 }
 
 export function hashSignInOtp(code: string, userId: string, secret: string): string {
@@ -95,10 +110,10 @@ type UserLookup = { findUserByEmail(email: string): Promise<{ user: unknown } | 
 export function signInOtpPlugin(options: SignInOtpOptions & { appOrigin: string } & Pick<DeviceSignInOptions, "isTenantBlocked">): BetterAuthPlugin {
   const { blocked, startSession } = createSessionStarter({ isTenantBlocked: options.isTenantBlocked });
   const now = () => new Date(Date.now());
-  const allowed = async (keys: Array<[string, { limit: number; windowMs: number }]>) => {
-    const results = await Promise.all(keys.map(([key, rule]) => options.limit(key, rule.limit, rule.windowMs).catch(() => false)));
-    return results.every(Boolean);
-  };
+  const allowed = (key: string, rule: { limit: number; windowMs: number }) => options.limit(key, rule.limit, rule.windowMs).catch(() => false);
+  // True when the person reached the daily cap of wrong codes. A failed count counts as reached.
+  const userCapped = async (userId: string, at: Date) =>
+    (await options.store.countFailures(userId, new Date(at.getTime() - SIGN_IN_OTP_USER_FAILURE_WINDOW_MS)).catch(() => SIGN_IN_OTP_USER_FAILURE_MAX)) >= SIGN_IN_OTP_USER_FAILURE_MAX;
   const findUser = async (adapter: UserLookup, email: string): Promise<FoundUser | null> => {
     const found = await adapter.findUserByEmail(email).catch(() => null);
     return (found?.user as FoundUser | undefined) ?? null;
@@ -127,11 +142,16 @@ export function signInOtpPlugin(options: SignInOtpOptions & { appOrigin: string 
         }
         const secret = ctx.context.secret;
         const address = clientKeyFromHeaders(ctx.request?.headers ?? new Headers());
-        const ok = await allowed([
-          [limitKey("otp-send-email", email, secret), SEND_PER_EMAIL],
-          [limitKey("otp-send-ip", address, secret), SEND_PER_ADDRESS],
+        const [byEmail, byAddress, global] = await Promise.all([
+          allowed(limitKey("otp-send-email", email, secret), SEND_PER_EMAIL),
+          allowed(limitKey("otp-send-ip", address, secret), SEND_PER_ADDRESS),
+          allowed("otp-send-global", SEND_GLOBAL),
         ]);
-        if (!ok) {
+        if (!global) {
+          audit("sign_in_otp_send", { outcome: "denied", reason: "global_cap", alert: "true" });
+          throw new APIError("TOO_MANY_REQUESTS", { message: "Too many requests" });
+        }
+        if (!byEmail || !byAddress) {
           audit("sign_in_otp_send", { outcome: "denied", reason: "rate_limited", channel });
           throw new APIError("TOO_MANY_REQUESTS", { message: "Too many requests" });
         }
@@ -146,6 +166,10 @@ export function signInOtpPlugin(options: SignInOtpOptions & { appOrigin: string 
             }
             if (await blocked(tenantId)) {
               audit("sign_in_otp_send", { outcome: "skipped", reason: "tenant_blocked", channel });
+              return;
+            }
+            if (await userCapped(user.id, now())) {
+              audit("sign_in_otp_send", { outcome: "skipped", reason: "user_failure_cap", channel, userId: user.id });
               return;
             }
             const code = newSignInOtpCode();
@@ -173,11 +197,16 @@ export function signInOtpPlugin(options: SignInOtpOptions & { appOrigin: string 
         if (!email) throw refuse("bad_request");
         const secret = ctx.context.secret;
         const address = clientKeyFromHeaders(ctx.request?.headers ?? new Headers());
-        const ok = await allowed([
-          [limitKey("otp-verify-email", email, secret), VERIFY_PER_EMAIL],
-          [limitKey("otp-verify-ip", address, secret), VERIFY_PER_ADDRESS],
+        const [byEmail, byAddress, global] = await Promise.all([
+          allowed(limitKey("otp-verify-email", email, secret), VERIFY_PER_EMAIL),
+          allowed(limitKey("otp-verify-ip", address, secret), VERIFY_PER_ADDRESS),
+          allowed("otp-verify-global", VERIFY_GLOBAL),
         ]);
-        if (!ok) {
+        if (!global) {
+          audit("sign_in_otp_verify", { outcome: "denied", reason: "global_cap", alert: "true" });
+          throw new APIError("TOO_MANY_REQUESTS", { message: "Too many requests" });
+        }
+        if (!byEmail || !byAddress) {
           audit("sign_in_otp_verify", { outcome: "denied", reason: "rate_limited" });
           throw new APIError("TOO_MANY_REQUESTS", { message: "Too many requests" });
         }
@@ -185,11 +214,20 @@ export function signInOtpPlugin(options: SignInOtpOptions & { appOrigin: string 
         if (!code) throw refuse("bad_request");
         const user = await findUser(ctx.context.internalAdapter as unknown as UserLookup, email);
         const tenantId = clientTenant(user);
-        if (!user || !tenantId) throw refuse("no_client_account");
+        // An unknown email does the same reads (count, claim, hash) on an id no row can have, so the
+        // answer time does not tell whether the email has an account.
+        const subject = user && tenantId ? user.id : NO_USER;
         const at = now();
-        const row = await options.store.claimAttempt(user.id, at, SIGN_IN_OTP_MAX_ATTEMPTS).catch(() => null);
+        const capped = await userCapped(subject, at);
+        const row = capped ? null : await options.store.claimAttempt(subject, at, SIGN_IN_OTP_MAX_ATTEMPTS).catch(() => null);
+        const matches = sameHash(hashSignInOtp(code, subject, secret), row?.codeHash ?? "0".repeat(64));
+        if (!user || !tenantId) throw refuse("no_client_account");
+        if (capped) throw refuse("user_failure_cap");
         if (!row) throw refuse("no_live_code");
-        if (!sameHash(hashSignInOtp(code, user.id, secret), row.codeHash)) throw refuse("wrong_code");
+        if (!matches) {
+          await options.store.recordFailure(user.id, at).catch(() => {});
+          throw refuse("wrong_code");
+        }
         if (!(await options.store.consume(row.id, at).catch(() => false))) throw refuse("used_or_expired");
         // A code never follows a moved account.
         if (row.tenantId !== tenantId) throw refuse("wrong_tenant");
