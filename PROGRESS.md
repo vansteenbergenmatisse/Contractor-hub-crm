@@ -13,7 +13,7 @@ Single source of truth for where the project stands. Read it at the start of eve
 ## Resume here (for a fresh session)
 
 1. Read `CLAUDE.md` (rules, commands, structure, git flow, Neon) and this file.
-2. Repo: https://github.com/vansteenbergenmatisse/Contractor-hub-crm. Local path: `ForgeForward/Contractors_CRM`. Work on `develop`; promote develop to staging to main by pull request.
+2. Repo: https://github.com/vansteenbergenmatisse/Contractor-hub-crm. Local path: `~/Developer/ForgeForward/forgeforward-crm` (moved 2026-12-15 from `~/Downloads/AGENTIC WORKLFOWS/ForgeForward/Contractors_CRM`). Work on `develop`; promote develop to staging to main by pull request.
 3. Run `pnpm install` then `pnpm check`. Local env: `.env.local` (Neon `develop`), plus `.env.staging` and `.env.production` for the other branches. All gitignored; never print or commit them.
 4. Accounts: GitHub CLI has two logins; the one that matters is `vansteenbergenmatisse` (admin on the repo). `git` pushes with its own stored credential. Neon CLI: `pnpm dlx neon@latest` (or `npx`), logged in with access to org `org-dark-paper-44469290`.
 5. Open items are under "Next up" and "Blockers" below. Long-form plans live in `docs/`.
@@ -188,6 +188,12 @@ H. Promote `develop` to `staging` to `main` only on the user's word.
 - `develop` lacks the two merge commits GitHub created on `staging` and `main`. Harmless; merge `staging` into `develop` if it ever matters.
 
 ## Log
+
+### 2026-12-15 - Folder moved to ~/Developer/ForgeForward/forgeforward-crm, README rewritten
+- MOVED (user request, folder clean-up): `~/Downloads/AGENTIC WORKLFOWS/ForgeForward/Contractors_CRM` to `~/Developer/ForgeForward/forgeforward-crm`. `git worktree repair` fixed the 5 agent worktrees in `.claude/worktrees/` (all clean, all merged into develop). Claude project memory copied to the new path key. HEAD unchanged (c32adf8), no code changed.
+- CHANGED: `README.md` (what, activate, use, one line per folder), the local path in "Resume here".
+- CLEANED (user request): removed the 5 agent worktrees with `git worktree remove` (each about 1 GB: its own node_modules and .next; all clean and merged into develop). Their local branches are kept. Deleted the local `.next` build cache (1.4 GB, rebuilt by `pnpm dev`/`pnpm build`). Folder went from 8.3 GB to about 1.5 GB (mostly node_modules).
+- CHECKED at the new path: typecheck clean, lint 0 errors (3 old warnings), `pnpm test` 6263 passed, 1 failed, 18 skipped; the failure (`tests/features/auth/sign-in-otp-form.test.tsx`, 30-second wait) passed 21/21 three times on its own, so it is timing under full-suite load. `pnpm build` compiled. `pnpm dev`: `/api/health/db` ok, `/sign-in` renders. Live domains (prod, staging, dev) answer 200 on `/api/health/db`. Pushed develop to GitHub on user request, including the 2 commits from 2026-12-13 (deploys to dev.crm.forgeforward.io only; staging and main untouched).
 
 ### 2026-12-13 - Sign-in codes sent from the person's own sub-account (merged into develop, not pushed)
 - USER DECISIONS (chat): (1) a sign-in code goes out from the HighLevel sub-account of the person's own client (JCR's for JCR people; a new client's for theirs), not from one Forge Forward sub-account; (2) a sub-account without a phone number is fine (no text; email, HighLevel and password still work); (3) the three code risks are ACCEPTED, now applying to each client's own sub-account (codes in its conversation history; the person is upserted as a contact there, so contact-create workflows run once; the text goes to the phone on the HighLevel user); (4) keep the same-answer-for-every-email wording.
